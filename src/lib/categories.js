@@ -51,45 +51,51 @@ export const CATEGORY_COLOR_MAP = {
 export const DEFAULT_KEYWORD_CATEGORIES = [
   {
     id: 'cat_rompi_jas',
-    name: 'Rompi & Jas',
+    name: 'Rompi, Jas & Formal',
     color: 'amber',
-    keywords: ['rompi', 'jas', 'tuxedo', 'vest', 'blazer']
+    keywords: ['rompi', 'jas', 'tuxedo', 'vest', 'blazer', 'dasi', 'suspender', 'formal', 'tudo', 'minho']
   },
   {
     id: 'cat_kemeja',
     name: 'Kemeja',
     color: 'blue',
-    keywords: ['kemeja', 'natal', 'noel', 'jerapah', 'hinoke', 'denim', 'flanel', 'koko', 'shirt']
+    keywords: ['kemeja', 'shanghai', 'koko', 'denim', 'flanel', 'shirt', 'kiko', 'sean', 'hinoke', 'jerapah']
   },
   {
     id: 'cat_dress',
-    name: 'Dress & Gaun',
+    name: 'Dress & Jumpsuit',
     color: 'pink',
-    keywords: ['dress', 'gaun', 'polkadot', 'tutu', 'gamis', 'terusan']
+    keywords: ['dress', 'gaun', 'polkadot', 'tutu', 'gamis', 'terusan', 'jumpsuit', 'talita']
+  },
+  {
+    id: 'cat_spesial',
+    name: 'Edisi Natal & 17 Agustus',
+    color: 'rose',
+    keywords: ['natal', 'christmas', 'noel', 'santa', 'agustus', 'merdeka']
+  },
+  {
+    id: 'cat_kaos_atasan',
+    name: 'Kaos, Jersey & Hoodie',
+    color: 'emerald',
+    keywords: ['kaos', 'dtf', 'jersey', 'fullprint', 'atasan', 'oversize', 'wangky', 'polo', 'sweater', 'jaket', 'hoodie', 'cardigan', 'piyama']
   },
   {
     id: 'cat_set_cewek',
     name: 'Setelan Perempuan',
-    color: 'rose',
-    keywords: ['perempuan', 'cora', 'brownies', 'samoa', 'cewek', 'girl', 'korean']
+    color: 'purple',
+    keywords: ['perempuan', 'cewek', 'cewe', 'girl', 'cora', 'brownies', 'samoa', 'rok']
   },
   {
     id: 'cat_set_cowok',
     name: 'Setelan Laki-laki',
     color: 'indigo',
-    keywords: ['laki', 'songzi', 'cowok', 'boy', 'dino', 'cargo']
-  },
-  {
-    id: 'cat_atasan',
-    name: 'Kaos & Atasan',
-    color: 'emerald',
-    keywords: ['kaos', 'tshirt', 't-shirt', 'polo', 'sweater', 'jaket', 'hoodie', 'cardigan', 'piyama']
+    keywords: ['laki', 'cowok', 'cowo', 'boy', 'dino', 'dinosaurus', 'songzi', 'hulk', 'luffy', 'karakter', 'cargo', 'sino', 'snowing', 'diorbear', 'lupin', 'orsou']
   },
   {
     id: 'cat_bawahan',
-    name: 'Celana & Rok',
+    name: 'Celana & Bawahan',
     color: 'cyan',
-    keywords: ['celana', 'rok', 'chino', 'jeans', 'jogger', 'legging']
+    keywords: ['celana', 'chino', 'jeans', 'jogger', 'legging']
   }
 ];
 
@@ -117,9 +123,6 @@ export function categorizeProduct(productName, categories = DEFAULT_KEYWORD_CATE
 
 /**
  * Extracts a short, scannable model/product name from verbose marketplace SEO titles.
- * Example:
- *  "Setelan Baju ROMPI JAS Anak Laki Laki 1-5 Tahun Baju Anak Berkualitas" -> "ROMPI JAS"
- *  "Enzio Kids Setelan Kemeja Anak Oversized HINOKE 1-5 Tahun Baju Anak Berkualitas" -> "Oversized HINOKE"
  */
 export function extractShortProductName(fullName) {
   const raw = String(fullName || '').trim();
@@ -127,10 +130,17 @@ export function extractShortProductName(fullName) {
   if (raw.length <= 28) return raw;
 
   let cleaned = raw
+    .replace(/\(\s*et\s*\d+\s*\)/gi, ' ')
     .replace(/\(\s*\d+\s*[-–]\s*\d+\s*(?:thn|tahun|bln|bulan)\s*\)/gi, ' ')
     .replace(/\b\d+\s*[-–]\s*\d+\s*(?:thn|tahun|bln|bulan)\b/gi, ' ')
-    .replace(/\b(?:enzio\s*kids?|baju\s+anak\s+berkualitas|baju\s+berkualitas|berkualitas|korean\s+style|terbaru|murah|import|premium|cod|termurah)\b/gi, ' ')
-    .replace(/\b(?:setelan\s+baju|setelan\s+kemeja|setelan\s+anak|baju\s+anak|anak\s+laki\s*[- ]?\s*laki|anak\s+perempuan|anak\s+cewek|anak\s+cowok|laki\s*[- ]?\s*laki|perempuan|anak)\b/gi, ' ')
+    .replace(
+      /\b(?:enzio\s*kids?|enziokids|enzokids|meijiaofficial|baju\s+anak\s+berkual\w*|baju\s+berkual\w*|berkual\w*|berkuaitas|fashion\s+korea|korean\s+style|terbaru|murah|import|premium|cod|termurah)\b/gi,
+      ' '
+    )
+    .replace(
+      /\b(?:baju\s+setelan\s+anak|baju\s+setelan|setelan\s+baju|setelan\s+kemeja|setelan\s+anak|baju\s+anak|anak\s+laki\s*[- ]?\s*laki|anak\s+perempuan|anak\s+cewek?|anak\s+cowok?|laki\s*[- ]?\s*laki|perempuan|cewek?|cowok?|anak)\b/gi,
+      ' '
+    )
     .replace(/[/|•]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

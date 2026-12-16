@@ -1,14 +1,21 @@
-import React, { useState } from 'react';
-import { Lock, User, Eye, EyeOff, ShieldCheck, ArrowRight, AlertCircle } from 'lucide-react';
-import { verifyLogin, saveSession } from '../lib/auth';
+import React, { useState, useEffect } from 'react';
+import { Lock, User, Eye, EyeOff, ShieldCheck, ArrowRight, AlertCircle, Cloud } from 'lucide-react';
+import { verifyLogin, saveSession, getStoredAuthConfig } from '../lib/auth';
 
-export default function LoginGate({ onSuccess, dbAuthOverride }) {
-  const [username, setUsername] = useState('admin');
+export default function LoginGate({ onSuccess, dbAuthOverride, cloudConnected = false }) {
+  const initialUser = dbAuthOverride?.username || getStoredAuthConfig().username || 'adminmila';
+  const [username, setUsername] = useState(initialUser);
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    if (dbAuthOverride?.username) {
+      setUsername(dbAuthOverride.username);
+    }
+  }, [dbAuthOverride?.username]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -49,6 +56,11 @@ export default function LoginGate({ onSuccess, dbAuthOverride }) {
           <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-0.5 text-[11px] font-bold text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" /> Portal Admin Privat
           </div>
+          {cloudConnected && (
+            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-blue-500/35 bg-blue-500/15 px-3 py-0.5 text-[11px] font-bold text-blue-300">
+              <Cloud className="h-3.5 w-3.5" /> Auto-Connect GitHub Cloud Aktif ✓
+            </div>
+          )}
           <h1 className="mt-2.5 text-xl font-extrabold tracking-tight text-white">EnzioKids Admin</h1>
           <p className="mt-1 text-xs text-slate-400">
             Masuk dengan ID &amp; Password untuk membuka dashboard profit, kategori produk, dan sinkronisasi GitHub.

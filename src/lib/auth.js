@@ -1,9 +1,9 @@
 // Authentication helper using SHA-256 hashing (no plaintext passwords stored)
 
 export const DEFAULT_AUTH_CONFIG = {
-  username: 'admin',
-  // SHA-256 of "admin:<default-password>"
-  passwordHash: 'd13c7e0b3504616fdd7125e999830b8fdf609fadc86d40b724095346828c9d79'
+  username: 'adminmila',
+  // SHA-256 of user's updated adminmila credentials
+  passwordHash: 'fc94c2f72724b7ef60504378005fcbbe03b57d8684b806fc6d0470d1d83b80af'
 };
 
 const AUTH_CFG_KEY = 'enziokids_web_auth_cfg_v1';

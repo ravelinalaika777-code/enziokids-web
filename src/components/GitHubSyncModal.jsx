@@ -10,9 +10,12 @@ import {
   EyeOff,
   ExternalLink,
   X,
-  Lock
+  Lock,
+  Share2,
+  Copy,
+  Check
 } from 'lucide-react';
-import { testGitHubConnection } from '../lib/githubSync';
+import { testGitHubConnection, buildShareAutoConnectUrl } from '../lib/githubSync';
 
 export default function GitHubSyncModal({
   config,
@@ -27,6 +30,7 @@ export default function GitHubSyncModal({
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const handleTestAndSave = async (e) => {
     e.preventDefault();
@@ -38,6 +42,16 @@ export default function GitHubSyncModal({
     if (res.ok) {
       onSaveConfig(form);
     }
+  };
+
+  const handleCopyShareLink = () => {
+    const link = buildShareAutoConnectUrl(form);
+    if (!link) return;
+    try {
+      navigator.clipboard?.writeText(link);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2500);
+    } catch (_) {}
   };
 
   return (
@@ -53,9 +67,9 @@ export default function GitHubSyncModal({
               <Cloud className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-base font-extrabold">GitHub Cloud Auto-Sync (Repo Private)</h2>
+              <h2 className="text-base font-extrabold">GitHub Cloud Auto-Sync (Lintas Perangkat)</h2>
               <p className="text-xs text-slate-400">
-                Simpan &amp; sinkronkan data transaksi, HPP, dan kategori otomatis ke repo Private GitHub kamu.
+                Simpan otomatis ke repo Private &amp; sinkronkan real-time antar MacBook, Windows 10, dan HP.
               </p>
             </div>
           </div>
@@ -140,7 +154,7 @@ export default function GitHubSyncModal({
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label className="text-[11px] font-bold text-slate-400">
-                GitHub Personal Access Token (disimpan hanya di browser ini)
+                GitHub Personal Access Token (hanya disimpan di browser ini)
               </label>
               <a
                 href="https://github.com/settings/personal-access-tokens/new"
@@ -176,8 +190,36 @@ export default function GitHubSyncModal({
               onChange={(e) => setForm({ ...form, autoSync: e.target.checked })}
               className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-blue-500"
             />
-            Otomatis simpan ke GitHub setiap ada perubahan data (Auto-Sync)
+            Otomatis simpan ke GitHub &amp; cek update dari perangkat lain tiap 45 detik
           </label>
+
+          {/* 1-Click Share Auto-Connect to Other Devices */}
+          {form.token?.trim() && (
+            <div className="rounded-2xl border border-indigo-500/35 bg-indigo-500/10 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Share2 className="h-4 w-4 text-indigo-400" />
+                  <div>
+                    <div className="text-xs font-extrabold text-indigo-200">Bagikan Auto-Connect ke Perangkat Lain</div>
+                    <div className="text-[11px] text-indigo-300/80">
+                      Kirim link ini ke HP / Windows 10 / MacBook tim kamu — sekali buka langsung otomatis tersambung ke database GitHub (tetap butuh ID &amp; Password login).
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyShareLink}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500"
+                >
+                  {copiedShare ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedShare ? 'Link Disalin ✓' : 'Salin Link Auto-Connect'}
+                </button>
+              </div>
+              <div className="mt-2 text-[10.5px] text-amber-300/90">
+                Catatan keamanan: Link berisi token akses repo Private. Bagikan hanya ke perangkat pribadi atau admin internal kamu.
+              </div>
+            </div>
+          )}
 
           {testResult && (
             <div
@@ -195,7 +237,7 @@ export default function GitHubSyncModal({
 
           {/* Quick guide */}
           <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 text-[11px] leading-relaxed text-slate-400">
-            <div className="mb-1 font-bold text-slate-200">Cara buat token dalam 30 detik (cukup 1x):</div>
+            <div className="mb-1 font-bold text-slate-200">Cara buat token dalam 30 detik (cukup 1x di perangkat pertama):</div>
             <ol className="list-decimal space-y-1 pl-4">
               <li>Klik <strong>Buat Token di GitHub</strong> di atas.</li>
               <li>Pada <strong>Repository access</strong>, pilih <em>Only select repositories</em> → pilih <code>enziokids-admin</code>.</li>

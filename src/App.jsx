@@ -88,6 +88,8 @@ import {
 import {
   getGitHubSyncConfig,
   saveGitHubSyncConfig,
+  consumeShareAutoConnectFromHash,
+  checkRemoteDbSha,
   pullDbFromGitHub,
   pushDbToGitHub
 } from './lib/githubSync';
@@ -2250,10 +2252,11 @@ export default function App() {
   const [authSession, setAuthSession] = useState(() => getSavedSession());
   const [selectedCategoryId, setSelectedCategoryId] = useState('all');
   const [showCategoryManager, setShowCategoryManager] = useState(false);
-  const [ghSyncConfig, setGhSyncConfig] = useState(() => getGitHubSyncConfig());
+  const [ghSyncConfig, setGhSyncConfig] = useState(() => consumeShareAutoConnectFromHash() || getGitHubSyncConfig());
   const [ghSyncOpen, setGhSyncOpen] = useState(false);
   const [ghSyncState, setGhSyncState] = useState({ status: 'idle', message: '', lastSyncedAt: null });
   const ghSyncShaRef = useRef(null);
+  const ghCommitShaRef = useRef(null);
   const ghPullDoneRef = useRef(false);
   const ghSkipNextPushRef = useRef(false);
   const [authForm, setAuthForm] = useState(() => ({
@@ -2404,10 +2407,12 @@ export default function App() {
     showToast('Pengaturan GitHub Sync disimpan');
   };
 
-  const handlePullFromGitHub = async (cfgOverride = null) => {
+  const handlePullFromGitHub = async (cfgOverride = null, silent = false) => {
     const cfg = cfgOverride || ghSyncConfig;
     if (!cfg?.token?.trim()) return;
-    setGhSyncState((s) => ({ ...s, status: 'syncing', message: 'Mengambil data terbaru dari GitHub...' }));
+    if (!silent) {
+      setGhSyncState((s) => ({ ...s, status: 'syncing', message: 'Mengambil data terbaru dari GitHub...' }));
+    }
     try {
       const res = await pullDbFromGitHub(cfg);
       if (!res.ok) {
@@ -2423,6 +2428,8 @@ export default function App() {
         return;
       }
       ghSyncShaRef.current = res.sha || null;
+      const meta = await checkRemoteDbSha(cfg).catch(() => null);
+      if (meta?.ok && meta.commitSha) ghCommitShaRef.current = meta.commitSha;
       ghSkipNextPushRef.current = true;
       setDb((prev) => ({
         ...prev,
@@ -2435,10 +2442,10 @@ export default function App() {
       }
       setGhSyncState({
         status: 'synced',
-        message: `Data terbaru berhasil diambil dari ${cfg.owner}/${cfg.repo}`,
+        message: `Data terbaru tersinkron dari ${cfg.owner}/${cfg.repo}`,
         lastSyncedAt: new Date().toISOString()
       });
-      showToast('Data terbaru berhasil dimuat dari GitHub ✓');
+      showToast(silent ? 'Data diperbarui otomatis dari perangkat lain ✓' : 'Data terbaru berhasil dimuat dari GitHub ✓');
     } catch (err) {
       setGhSyncState((s) => ({ ...s, status: 'error', message: err.message || 'Gagal terhubung ke GitHub' }));
     }
@@ -2456,6 +2463,7 @@ export default function App() {
         return;
       }
       ghSyncShaRef.current = res.sha || ghSyncShaRef.current;
+      if (res.commitSha) ghCommitShaRef.current = res.commitSha;
       setGhSyncState({
         status: 'synced',
         message: `Tersimpan otomatis di ${cfg.owner}/${cfg.repo}`,
@@ -2466,6 +2474,19 @@ export default function App() {
     }
   };
 
+  // Pre-login auth sync: if a new device opened an Auto-Connect link, pull latest authConfig quietly
+  useEffect(() => {
+    if (authSession || !ghSyncConfig?.token?.trim()) return;
+    pullDbFromGitHub(ghSyncConfig)
+      .then((res) => {
+        if (res?.ok && res.data?.authConfig?.username && res.data?.authConfig?.passwordHash) {
+          saveAuthConfig(res.data.authConfig);
+          setDb((prev) => ({ ...prev, authConfig: res.data.authConfig }));
+        }
+      })
+      .catch(() => {});
+  }, [authSession, ghSyncConfig?.token]);
+
   // Auto-pull latest DB from GitHub once after login if token is configured
   useEffect(() => {
     if (!authSession || ghPullDoneRef.current) return;
@@ -2473,6 +2494,34 @@ export default function App() {
     ghPullDoneRef.current = true;
     handlePullFromGitHub(ghSyncConfig);
   }, [authSession, ghSyncConfig?.token]);
+
+  // Live multi-device auto-refresh: check remote commit SHA every 45s & when tab regains focus
+  useEffect(() => {
+    if (!authSession || !ghSyncConfig?.token?.trim() || ghSyncConfig.autoSync === false) return;
+    let active = true;
+    const checkForRemoteUpdates = async () => {
+      if (!active || document.hidden) return;
+      try {
+        const meta = await checkRemoteDbSha(ghSyncConfig);
+        if (!active || !meta?.ok || !meta.commitSha) return;
+        if (ghCommitShaRef.current && meta.commitSha !== ghCommitShaRef.current) {
+          await handlePullFromGitHub(ghSyncConfig, true);
+        } else if (!ghCommitShaRef.current) {
+          ghCommitShaRef.current = meta.commitSha;
+        }
+      } catch (_) {}
+    };
+    const intervalId = setInterval(checkForRemoteUpdates, 45000);
+    const onVisible = () => {
+      if (!document.hidden) checkForRemoteUpdates();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authSession, ghSyncConfig?.token, ghSyncConfig?.autoSync, ghSyncConfig?.owner, ghSyncConfig?.repo, ghSyncConfig?.branch, ghSyncConfig?.path]);
 
   // Debounced auto-push to Private GitHub repo on every DB change
   useEffect(() => {
@@ -7807,6 +7856,7 @@ export default function App() {
     return (
       <LoginGate
         dbAuthOverride={db.authConfig}
+        cloudConnected={Boolean(ghSyncConfig?.token?.trim())}
         onSuccess={(username) => {
           setAuthSession({ username, loggedInAt: new Date().toISOString() });
           setAppViewMode('dashboard');

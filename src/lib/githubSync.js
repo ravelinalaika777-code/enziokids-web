@@ -51,6 +51,59 @@ function base64ToUtf8(b64) {
   return new TextDecoder().decode(bytes);
 }
 
+function base64UrlEncode(str) {
+  return utf8ToBase64(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlDecode(str) {
+  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  return base64ToUtf8(b64);
+}
+
+/**
+ * Generates a private 1-click Auto-Connect URL using a URL hash fragment (#ghsync=...).
+ * Hash fragments are processed only inside the browser and are never sent to web servers.
+ */
+export function buildShareAutoConnectUrl(cfg) {
+  if (!cfg?.token?.trim()) return '';
+  const payload = {
+    owner: cfg.owner?.trim() || DEFAULT_GITHUB_SYNC_CONFIG.owner,
+    repo: cfg.repo?.trim() || DEFAULT_GITHUB_SYNC_CONFIG.repo,
+    branch: cfg.branch?.trim() || DEFAULT_GITHUB_SYNC_CONFIG.branch,
+    path: cfg.path?.trim() || DEFAULT_GITHUB_SYNC_CONFIG.path,
+    token: cfg.token.trim(),
+    autoSync: cfg.autoSync !== false
+  };
+  const baseUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://ravelinalaika777-code.github.io/enziokids-web/';
+  return `${baseUrl}#ghsync=${base64UrlEncode(JSON.stringify(payload))}`;
+}
+
+/**
+ * Checks if the current URL contains #ghsync=... from a shared auto-connect link.
+ * Saves the config to localStorage and strips the hash from the URL bar immediately.
+ */
+export function consumeShareAutoConnectFromHash() {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#ghsync=')) return null;
+  try {
+    const encoded = hash.slice('#ghsync='.length);
+    const parsed = JSON.parse(base64UrlDecode(encoded));
+    if (parsed?.token && parsed?.owner && parsed?.repo) {
+      const saved = saveGitHubSyncConfig(parsed);
+      try {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      } catch (_) {}
+      return saved;
+    }
+  } catch (_) {}
+  return null;
+}
+
 function apiHeaders(token) {
   return {
     Accept: 'application/vnd.github+json',
@@ -91,6 +144,26 @@ export async function testGitHubConnection(cfg) {
     isPrivate: Boolean(info.private),
     canPush: Boolean(info.permissions?.push)
   };
+}
+
+/**
+ * Lightweight check of the latest commit SHA for the DB file to detect updates from other devices.
+ */
+export async function checkRemoteDbSha(cfg) {
+  if (!cfg?.token?.trim()) return { ok: false, notConfigured: true };
+  const owner = encodeURIComponent(cfg.owner.trim());
+  const repo = encodeURIComponent(cfg.repo.trim());
+  const url = `https://api.github.com/repos/${owner}/${repo}/commits?path=${encodeURIComponent(
+    cfg.path.trim()
+  )}&sha=${encodeURIComponent(cfg.branch || 'main')}&per_page=1&t=${Date.now()}`;
+  const res = await fetch(url, {
+    headers: apiHeaders(cfg.token),
+    cache: 'no-store'
+  });
+  if (!res.ok) return { ok: false };
+  const arr = await res.json();
+  const latestCommitSha = Array.isArray(arr) && arr[0]?.sha ? arr[0].sha : null;
+  return { ok: true, commitSha: latestCommitSha };
 }
 
 export async function pullDbFromGitHub(cfg) {
@@ -183,6 +256,7 @@ export async function pushDbToGitHub(cfg, dbPayload, knownSha = null, commitMsg 
   return {
     ok: true,
     sha: saved.content?.sha || sha,
+    commitSha: saved.commit?.sha || null,
     commitUrl: saved.commit?.html_url || null
   };
 }
