@@ -94,6 +94,7 @@ import {
   pushDbToGitHub
 } from './lib/githubSync';
 import { extractMasterFromSheets } from './lib/excelMasterImport';
+import { hydrateMasterPricesFromOrders } from './lib/masterPriceSync';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -1146,6 +1147,7 @@ const computeSelectedFilesForChannel = (db, channelId) => {
   const totalPct = (Number(ch.adminPct) || 0) + (Number(ch.programPct) || 0) + extraPct;
   const packFee = Number(ch.packingFee) || 0;
   const packingMode = ch.packingMode || 'per_qty';
+  const useFixedStorePrice = ch.useFixedStorePrice !== false;
 
   let qtyTotal = 0;
   let rev = 0;
@@ -1172,7 +1174,9 @@ const computeSelectedFilesForChannel = (db, channelId) => {
     (f.orders || []).forEach((o, idx) => {
       if (classifyShippingStatus(o.status || 'aktif') === 'cancelled') return;
       const qty = Math.max(1, Number(o.qty) || 1);
-      const r = Number(o.rev) || 0;
+      const excelRev = Number(o.rev) || 0;
+      const fixedUnitPrice = lookupChannelStorePrice(db, channelId, o.prod, o.vari);
+      const r = useFixedStorePrice && fixedUnitPrice > 0 ? fixedUnitPrice * qty : excelRev;
       const cleanOid = String(o.orderId || '').trim();
       const orderKey = cleanOid && cleanOid !== '-' ? `oid::${cleanOid}` : `${f.id}::row_${idx}`;
       const isFirst = !seenOrders.has(orderKey);
@@ -2173,10 +2177,12 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.channels && parsed.hppByChannel && parsed.filesByChannel) return parsed;
+        if (parsed && parsed.channels && parsed.hppByChannel && parsed.filesByChannel) {
+          return hydrateMasterPricesFromOrders(parsed).db;
+        }
       }
     } catch (_) {}
-    return createSeedDb();
+    return hydrateMasterPricesFromOrders(createSeedDb()).db;
   });
 
   // UI Navigation & Theme State
@@ -2465,11 +2471,14 @@ export default function App() {
       const meta = await checkRemoteDbSha(cfg).catch(() => null);
       if (meta?.ok && meta.commitSha) ghCommitShaRef.current = meta.commitSha;
       ghSkipNextPushRef.current = true;
-      setDb((prev) => ({
-        ...prev,
-        ...res.data,
-        keywordCategories: res.data.keywordCategories || prev.keywordCategories || DEFAULT_KEYWORD_CATEGORIES
-      }));
+      setDb((prev) => {
+        const merged = {
+          ...prev,
+          ...res.data,
+          keywordCategories: res.data.keywordCategories || prev.keywordCategories || DEFAULT_KEYWORD_CATEGORIES
+        };
+        return hydrateMasterPricesFromOrders(merged).db;
+      });
       if (res.data.activeChannel) setActiveChannel(res.data.activeChannel);
       if (res.data.authConfig?.username && res.data.authConfig?.passwordHash) {
         saveAuthConfig(res.data.authConfig);
@@ -2672,8 +2681,9 @@ export default function App() {
     window.enziokidsNative.loadDb().then((nativeDb) => {
       if (!active || !nativeDb) return;
       if (nativeDb.channels && nativeDb.hppByChannel && nativeDb.filesByChannel) {
-        setDb(nativeDb);
-        if (nativeDb.activeChannel) setActiveChannel(nativeDb.activeChannel);
+        const synced = hydrateMasterPricesFromOrders(nativeDb);
+        setDb(synced.db);
+        if (synced.db.activeChannel) setActiveChannel(synced.db.activeChannel);
         setAutoSaveStatus('file_synced');
         setLocalDbFileName('rexora_ledger_db.json (Native)');
       }
@@ -2697,8 +2707,9 @@ export default function App() {
           const txt = await fileObj.text();
           const parsed = JSON.parse(txt);
           if (parsed && parsed.channels && parsed.hppByChannel && parsed.filesByChannel) {
-            setDb(parsed);
-            if (parsed.activeChannel) setActiveChannel(parsed.activeChannel);
+            const synced = hydrateMasterPricesFromOrders(parsed);
+            setDb(synced.db);
+            if (synced.db.activeChannel) setActiveChannel(synced.db.activeChannel);
             showToast(`Auto-DB terhubung ke file lokal: ${savedHandle.name}`);
           }
         } else {
@@ -2750,8 +2761,9 @@ export default function App() {
           const txt = await f.text();
           const parsed = JSON.parse(txt);
           if (parsed && parsed.channels && parsed.hppByChannel && parsed.filesByChannel) {
-            setDb(parsed);
-            if (parsed.activeChannel) setActiveChannel(parsed.activeChannel);
+            const synced = hydrateMasterPricesFromOrders(parsed);
+            setDb(synced.db);
+            if (synced.db.activeChannel) setActiveChannel(synced.db.activeChannel);
             setAutoSaveStatus('file_synced');
             showToast(`Database lokal dimuat & auto-save aktif: ${handle.name}`);
             return;
@@ -3576,9 +3588,14 @@ export default function App() {
         const parsed = JSON.parse(rawText);
         const normalized = normalizeRestoredDb(parsed);
         if (normalized) {
-          setDb(normalized);
-          if (normalized.activeChannel) setActiveChannel(normalized.activeChannel);
-          showToast('Database JSON berhasil di-restore');
+          const synced = hydrateMasterPricesFromOrders(normalized);
+          setDb(synced.db);
+          if (synced.db.activeChannel) setActiveChannel(synced.db.activeChannel);
+          showToast(
+            synced.filledPrices > 0
+              ? `Database JSON di-restore (${synced.filledPrices} Harga Jual otomatis disinkronkan)`
+              : 'Database JSON berhasil di-restore'
+          );
         } else {
           showToast('Struktur JSON bukan database EnzioKids Admin', 'warn');
         }
@@ -4209,7 +4226,7 @@ export default function App() {
     { id: 'recap', label: 'Rekap Semua Toko', icon: BarChart3, group: 'RINGKASAN' },
     { id: 'files', label: 'File Laporan', icon: FolderKanban, badge: channelFiles.length, badgeTone: 'slate', group: '1. OPERASIONAL HARIAN' },
     { id: 'orders', label: 'Daftar Pesanan', icon: ShoppingBag, badge: data.uniqueOrderCount, badgeTone: 'rose', group: '1. OPERASIONAL HARIAN' },
-    { id: 'products', label: 'Produk & Kategori', icon: Package, group: '1. OPERASIONAL HARIAN' },
+    { id: 'products', label: 'Rekap Produk', icon: Package, group: '1. OPERASIONAL HARIAN' },
     { id: 'hpp', label: 'Harga Jual & HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
     { id: 'ads', label: 'Iklan & Promo', icon: Megaphone, badge: channelAdsList.length, badgeTone: 'amber', group: '2. MODAL & BIAYA' },
     { id: 'tarif', label: 'Tarif Admin', icon: SlidersHorizontal, group: '2. MODAL & BIAYA' },
@@ -5739,7 +5756,7 @@ export default function App() {
                 <div>
                   <h2 className="text-base font-extrabold">Daftar Transaksi — {currentChannel.name}</h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Edit <strong>Harga Jual Fix</strong> &amp; <strong>Modal HPP Fix</strong> langsung di tabel, filter status kirim, atau cetak PDF packing list.
+                    Log pesanan per Order ID. <strong>Harga Jual</strong> &amp; <strong>Modal HPP</strong> otomatis mengambil dari Master <em>Harga Jual &amp; HPP</em> — edit langsung di sini ikut memperbarui Master.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -5919,11 +5936,24 @@ export default function App() {
                               type="number"
                               value={r.unitPrice}
                               onChange={(e) => handleUpdateStorePrice(r.prod, r.vari, e.target.value)}
-                              title="Edit Harga Jual Fix satuan untuk produk & variasi ini"
+                              title="Edit Harga Jual Fix satuan — langsung tersimpan ke Master Harga Jual & HPP"
                               className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums outline-none ${th.input}`}
                             />
-                            <div className={`mt-0.5 font-mono text-[10px] ${th.muted}`}>
-                              {r.qty > 1 ? `Total Rp ${rp(r.rev)}` : r.usingFixedPrice ? 'Fix ✓' : 'Excel'}
+                            <div className="mt-0.5 flex items-center justify-end gap-1 font-mono text-[10px]">
+                              {r.qty > 1 && <span className={th.muted}>×{r.qty} = {rp(r.rev)}</span>}
+                              <span
+                                className={`font-semibold ${
+                                  r.usingFixedPrice
+                                    ? darkMode
+                                      ? 'text-emerald-400'
+                                      : 'text-emerald-700'
+                                    : darkMode
+                                    ? 'text-amber-400'
+                                    : 'text-amber-700'
+                                }`}
+                              >
+                                {r.usingFixedPrice ? 'Master ✓' : 'Excel'}
+                              </span>
                             </div>
                           </td>
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.admin)}</td>
@@ -6062,21 +6092,32 @@ export default function App() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-extrabold">
-                    Produk &amp; Kategori — {currentChannel.name} ({filtered.length})
+                    Rekap Penjualan Produk — {currentChannel.name} ({filtered.length} SKU terjual)
                   </h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Klik baris produk untuk lihat detail &amp; edit HPP, atau klik badge kategori untuk memfilter.
+                    Ringkasan performa penjualan (Qty terjual, Omzet, Profit) dari pesanan aktif. Untuk atur Harga Jual &amp; Modal HPP fix, buka menu <strong>Harga Jual &amp; HPP</strong>.
                   </p>
                 </div>
-                <div className="relative">
-                  <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
-                  <input
-                    type="search"
-                    value={prodSearch}
-                    onChange={(e) => setProdSearch(e.target.value)}
-                    placeholder="Cari nama / kategori / variasi..."
-                    className={`rounded-xl border py-1.5 pl-8 pr-3 text-xs outline-none ${th.input}`}
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
+                    <input
+                      type="search"
+                      value={prodSearch}
+                      onChange={(e) => setProdSearch(e.target.value)}
+                      placeholder="Cari nama / kategori / variasi..."
+                      className={`rounded-xl border py-1.5 pl-8 pr-3 text-xs outline-none ${th.input}`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('hpp')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${th.btnSoft}`}
+                  >
+                    <Tag className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" />
+                    Kelola Harga Jual &amp; HPP
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
 
@@ -6103,60 +6144,84 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className={`border-b ${th.thead}`}>
-                      <th className="px-2.5 py-2.5">No</th>
+                      <th className="w-10 px-2.5 py-2.5 text-center">No</th>
                       <th className="px-2.5 py-2.5">Kategori &amp; Nama Produk</th>
                       <th className="px-2.5 py-2.5">Variasi</th>
-                      <th className="px-2.5 py-2.5 text-right">Qty</th>
-                      <th className="px-2.5 py-2.5 text-right">Avg Harga</th>
-                      <th className="px-2.5 py-2.5 text-right">Total Harga</th>
-                      <th className="px-2.5 py-2.5 text-right">Admin</th>
-                      <th className="px-2.5 py-2.5 text-right">Pack</th>
-                      <th className="px-2.5 py-2.5 text-right">HPP Satuan</th>
-                      <th className="px-2.5 py-2.5 text-right">Total HPP</th>
-                      <th className="px-2.5 py-2.5 text-right">Margin</th>
+                      <th className="px-2.5 py-2.5 text-right">Terjual (Qty)</th>
+                      <th className="px-2.5 py-2.5 text-right">Omzet</th>
+                      <th className="px-2.5 py-2.5 text-right">Biaya &amp; Modal</th>
+                      <th className="px-2.5 py-2.5 text-right">Profit &amp; Margin</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((p, i) => (
-                      <tr
-                        key={`${p.prod}-${p.vari}`}
-                        onClick={() => setSelectedProductModal(p)}
-                        className={`cursor-pointer border-b transition ${th.trHover}`}
-                      >
-                        <td className="px-2.5 py-2.5 font-mono">{i + 1}</td>
-                        <td className="px-2.5 py-2.5">
-                          <ProductNameCell
-                            name={p.prod}
-                            categories={kwCats}
-                            onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                            darkMode={darkMode}
-                          />
-                        </td>
-                        <td className={`px-2.5 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(p.qty)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.avgPrice)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.rev)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.admin)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.pack)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.unitHpp)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.totalHpp)}</td>
-                        <td className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums ${p.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                          {formatRpSigned(p.profit)}
+                    {filtered.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className={`py-8 text-center ${th.muted}`}>
+                          Belum ada produk terjual untuk filter / periode ini.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filtered.map((p, i) => {
+                        const totalCost = p.admin + p.pack + p.totalHpp;
+                        return (
+                          <tr
+                            key={`${p.prod}-${p.vari}`}
+                            onClick={() => setSelectedProductModal(p)}
+                            className={`cursor-pointer border-b transition ${th.trHover}`}
+                          >
+                            <td className={`px-2.5 py-2.5 text-center font-mono ${th.muted}`}>{i + 1}</td>
+                            <td className="px-2.5 py-2.5">
+                              <ProductNameCell
+                                name={p.prod}
+                                categories={kwCats}
+                                onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                                darkMode={darkMode}
+                              />
+                            </td>
+                            <td className={`px-2.5 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
+                            <td className="px-2.5 py-2.5 text-right font-mono font-bold tabular-nums">
+                              {rp(p.qty)} <span className={`text-[10px] font-normal ${th.muted}`}>pcs</span>
+                            </td>
+                            <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
+                              <div className="font-semibold">Rp {rp(p.rev)}</div>
+                              <div className={`text-[10px] ${th.muted}`}>Rp {rp(p.avgPrice)}/pcs</div>
+                            </td>
+                            <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
+                              <div>Rp {rp(totalCost)}</div>
+                              <div className={`text-[10px] ${th.muted}`}>
+                                Pot. {rp(p.admin + p.pack)} • HPP {rp(p.totalHpp)}
+                              </div>
+                            </td>
+                            <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
+                              <div
+                                className={`font-bold ${
+                                  p.profit < 0
+                                    ? darkMode
+                                      ? 'text-rose-400'
+                                      : 'text-rose-700'
+                                    : darkMode
+                                    ? 'text-emerald-400'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {formatRpSigned(p.profit)}
+                              </div>
+                              <div className={`text-[10px] ${th.muted}`}>{p.marginPct.toFixed(1)}%</div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                   {filtered.length > 0 && (
                     <tfoot>
                       <tr className={`font-bold ${th.subCard}`}>
-                        <td colSpan={3} className="px-2.5 py-2.5">TOTAL PRODUK</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
-                        <td className="px-2.5 py-2.5 text-right">-</td>
+                        <td colSpan={3} className="px-2.5 py-2.5">TOTAL REKAP PRODUK</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)} pcs</td>
                         <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.rev)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.admin)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.pack)}</td>
-                        <td className="px-2.5 py-2.5 text-right">-</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.hpp)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
+                          Rp {rp(totals.admin + totals.pack + totals.hpp)}
+                        </td>
                         <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{formatRpSigned(totals.profit)}</td>
                       </tr>
                     </tfoot>
@@ -6521,10 +6586,10 @@ export default function App() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold">
-                  Harga Jual &amp; Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
+                  Master Harga Jual &amp; Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
                 </h2>
                 <p className={`text-xs ${th.muted}`}>
-                  <strong>Harga Jual</strong> (kolom Pendapatan di Excel) &amp; <strong>Modal HPP</strong> bersifat <strong>fix per SKU</strong> dan bisa diinput/diedit manual kapan saja.
+                  Pusat <strong>Master Harga Jual Fix</strong> (kolom <em>Pendapatan</em> Excel) &amp; <strong>Modal HPP Fix</strong> per SKU. Terisi otomatis dari transaksi Excel &amp; bisa diubah manual — langsung berlaku untuk Daftar Pesanan, Rekap Produk, dan Analisa Profit.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -9079,20 +9144,20 @@ export default function App() {
         </div>
       </div>
 
-      {/* TOP 8 PRODUCT FULL NAME & DETAIL POPUP MODAL */}
+      {/* PRODUCT SALES RECAP DETAIL POPUP MODAL */}
       {selectedProductModal && (
         <div
           onClick={() => setSelectedProductModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-lg rounded-2xl border p-5 shadow-2xl ${th.card}`}
           >
-            <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-500/15 pb-3">
+            <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-500">
-                  DETAIL PRODUK TOP MARGIN
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                  REKAP PENJUALAN PRODUK
                 </span>
                 <h3 className="mt-2 text-sm font-extrabold leading-snug">{selectedProductModal.prod}</h3>
                 <p className={`mt-0.5 text-xs ${th.muted}`}>Variasi: {selectedProductModal.vari}</p>
@@ -9107,11 +9172,11 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
               <div className={`rounded-xl border p-3 ${th.subCard}`}>
-                <div className={`text-[10.5px] font-semibold ${th.muted}`}>Qty Terjual</div>
+                <div className={`text-[10.5px] font-semibold ${th.muted}`}>Terjual (Qty)</div>
                 <div className="mt-1 font-mono text-sm font-extrabold tabular-nums">{rp(selectedProductModal.qty)} pcs</div>
               </div>
               <div className={`rounded-xl border p-3 ${th.subCard}`}>
-                <div className={`text-[10.5px] font-semibold ${th.muted}`}>Harga Rata-rata</div>
+                <div className={`text-[10.5px] font-semibold ${th.muted}`}>Harga / pcs</div>
                 <div className="mt-1 font-mono text-sm font-extrabold tabular-nums">Rp {rp(selectedProductModal.avgPrice)}</div>
               </div>
               <div className={`rounded-xl border p-3 ${th.subCard}`}>
@@ -9129,11 +9194,30 @@ export default function App() {
                 <div className="mt-1 font-mono text-sm font-extrabold tabular-nums">Rp {rp(selectedProductModal.totalHpp)}</div>
               </div>
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-                <div className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">Net Margin</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                <div className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">Net Margin</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
                   {formatRpSigned(selectedProductModal.profit)} ({selectedProductModal.marginPct.toFixed(1)}%)
                 </div>
               </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setHppSearch(selectedProductModal.prod);
+                  setFilterHppZero(false);
+                  setFilterPriceZero(false);
+                  setSelectedCategoryId('all');
+                  setSelectedProductModal(null);
+                  setActivePage('hpp');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${th.btnPrimary}`}
+              >
+                <Tag className="h-3.5 w-3.5" />
+                Edit Harga Jual &amp; HPP di Master
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         </div>
