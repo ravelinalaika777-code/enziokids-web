@@ -166,10 +166,31 @@ export async function checkRemoteDbSha(cfg) {
   return { ok: true, commitSha: latestCommitSha };
 }
 
+async function getRemoteFileShaViaDir(cfg) {
+  const owner = encodeURIComponent(cfg.owner.trim());
+  const repo = encodeURIComponent(cfg.repo.trim());
+  const branch = encodeURIComponent(cfg.branch || 'main');
+  const fullPath = cfg.path.trim().replace(/^\/+/, '');
+  const parts = fullPath.split('/');
+  const fileName = parts.pop();
+  const dirPath = parts.map((seg) => encodeURIComponent(seg)).join('/');
+  const dirUrl = dirPath
+    ? `https://api.github.com/repos/${owner}/${repo}/contents/${dirPath}?ref=${branch}&t=${Date.now()}`
+    : `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}&t=${Date.now()}`;
+  const res = await fetch(dirUrl, { headers: apiHeaders(cfg.token), cache: 'no-store' });
+  if (!res.ok) return null;
+  const items = await res.json();
+  if (!Array.isArray(items)) return null;
+  const match = items.find((it) => it?.name === fileName || it?.path === fullPath);
+  return match?.sha || null;
+}
+
 export async function pullDbFromGitHub(cfg) {
   if (!cfg?.token?.trim()) {
     return { ok: false, notConfigured: true, error: 'Token GitHub belum diatur.' };
   }
+  const owner = encodeURIComponent(cfg.owner.trim());
+  const repo = encodeURIComponent(cfg.repo.trim());
   const url = `${contentUrl(cfg)}?ref=${encodeURIComponent(cfg.branch || 'main')}&t=${Date.now()}`;
   const res = await fetch(url, {
     headers: apiHeaders(cfg.token),
@@ -178,20 +199,33 @@ export async function pullDbFromGitHub(cfg) {
   if (res.status === 404) {
     return { ok: true, empty: true, sha: null, data: null };
   }
-  if (!res.ok) {
+
+  let fileSha = null;
+  let rawText = '';
+
+  if (res.ok) {
+    const json = await res.json();
+    fileSha = json.sha || null;
+    if (json.content) {
+      rawText = base64ToUtf8(json.content);
+    }
+  } else if (res.status === 403) {
+    // GitHub Contents API returns 403 when file > 1 MB; resolve SHA via parent directory listing
+    fileSha = await getRemoteFileShaViaDir(cfg);
+    if (!fileSha) {
+      const err = await res.json().catch(() => ({}));
+      return { ok: false, error: err.message || `HTTP ${res.status}` };
+    }
+  } else {
     const err = await res.json().catch(() => ({}));
     return { ok: false, error: err.message || `HTTP ${res.status}` };
   }
-  const json = await res.json();
-  let rawText = '';
-  if (json.content) {
-    rawText = base64ToUtf8(json.content);
-  } else if (json.sha) {
-    // Fallback for files > 1 MB using Git Blobs API
-    const owner = encodeURIComponent(cfg.owner.trim());
-    const repo = encodeURIComponent(cfg.repo.trim());
-    const blobRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/blobs/${json.sha}`, {
-      headers: apiHeaders(cfg.token)
+
+  if (!rawText && fileSha) {
+    // Download full blob via Git Blobs API (supports files up to 100 MB)
+    const blobRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/blobs/${fileSha}`, {
+      headers: apiHeaders(cfg.token),
+      cache: 'no-store'
     });
     if (!blobRes.ok) {
       return { ok: false, error: `Gagal mengunduh blob (${blobRes.status})` };
@@ -199,8 +233,9 @@ export async function pullDbFromGitHub(cfg) {
     const blobJson = await blobRes.json();
     rawText = base64ToUtf8(blobJson.content);
   }
+
   const parsed = JSON.parse(rawText);
-  return { ok: true, empty: false, sha: json.sha, data: parsed };
+  return { ok: true, empty: false, sha: fileSha, data: parsed };
 }
 
 export async function pushDbToGitHub(cfg, dbPayload, knownSha = null, commitMsg = null) {
@@ -210,7 +245,7 @@ export async function pushDbToGitHub(cfg, dbPayload, knownSha = null, commitMsg 
   const attemptPut = async (shaToUse) => {
     const body = {
       message: commitMsg || `Auto-sync EnzioKids DB (${new Date().toISOString()})`,
-      content: utf8ToBase64(JSON.stringify(dbPayload, null, 2)),
+      content: utf8ToBase64(JSON.stringify(dbPayload)),
       branch: cfg.branch || 'main'
     };
     if (shaToUse) body.sha = shaToUse;
@@ -225,26 +260,15 @@ export async function pushDbToGitHub(cfg, dbPayload, knownSha = null, commitMsg 
 
   let sha = knownSha;
   if (!sha) {
-    const check = await fetch(`${contentUrl(cfg)}?ref=${encodeURIComponent(cfg.branch || 'main')}&t=${Date.now()}`, {
-      headers: apiHeaders(cfg.token),
-      cache: 'no-store'
-    });
-    if (check.ok) {
-      const existing = await check.json();
-      sha = existing.sha || null;
-    }
+    sha = await getRemoteFileShaViaDir(cfg);
   }
 
   let res = await attemptPut(sha);
-  // Retry once on 409 conflict by fetching fresh SHA
+  // Retry once on 409 conflict by fetching fresh SHA from directory listing
   if (res.status === 409) {
-    const fresh = await fetch(`${contentUrl(cfg)}?ref=${encodeURIComponent(cfg.branch || 'main')}&t=${Date.now()}`, {
-      headers: apiHeaders(cfg.token),
-      cache: 'no-store'
-    });
-    if (fresh.ok) {
-      const existing = await fresh.json();
-      res = await attemptPut(existing.sha || null);
+    const freshSha = await getRemoteFileShaViaDir(cfg);
+    if (freshSha) {
+      res = await attemptPut(freshSha);
     }
   }
 

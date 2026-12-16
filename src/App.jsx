@@ -2206,7 +2206,7 @@ export default function App() {
   const [filterPriceZero, setFilterPriceZero] = useState(false);
   const [filterShipStatus, setFilterShipStatus] = useState('all');
 
-  // Add HPP & Harga Toko Inline Form
+  // Add HPP & Harga Jual Inline Form
   const [showAddHpp, setShowAddHpp] = useState(false);
   const [newHpp, setNewHpp] = useState({ prod: '', vari: '', storePrice: '', hpp: '' });
 
@@ -2987,7 +2987,7 @@ export default function App() {
     }));
     showToast(
       nextVal
-        ? `Mode Harga Toko Fix AKTIF untuk ${currentChannel.short}`
+        ? `Mode Harga Jual Fix AKTIF untuk ${currentChannel.short}`
         : `Mode Harga Excel aktif untuk ${currentChannel.short}`
     );
   };
@@ -3001,7 +3001,7 @@ export default function App() {
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: nextMap }
       };
     });
-    showToast('Item Harga Toko & HPP dihapus');
+    showToast('Item Harga Jual & HPP dihapus');
   };
 
   const handleAddHppSubmit = (e) => {
@@ -3027,7 +3027,7 @@ export default function App() {
     });
     setNewHpp({ prod: '', vari: '', storePrice: '', hpp: '' });
     setShowAddHpp(false);
-    showToast(`Harga Toko & HPP ditambahkan ke ${currentChannel.short}`);
+    showToast(`Harga Jual & HPP ditambahkan ke ${currentChannel.short}`);
   };
 
   const handleAutoFillHpp = () => {
@@ -3058,9 +3058,9 @@ export default function App() {
         ...prev,
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: map }
       }));
-      showToast(`Auto-isi berhasil: ${filledPrice} Harga Toko & ${filledHpp} HPP di ${currentChannel.short}`);
+      showToast(`Auto-isi berhasil: ${filledPrice} Harga Jual & ${filledHpp} HPP di ${currentChannel.short}`);
     } else {
-      showToast('Tidak ada Harga Toko / HPP kosong yang cocok dengan produk sejenis', 'warn');
+      showToast('Tidak ada Harga Jual / HPP kosong yang cocok dengan produk sejenis', 'warn');
     }
   };
 
@@ -4063,7 +4063,7 @@ export default function App() {
     { id: 'files', label: 'File Laporan', icon: FolderKanban, badge: channelFiles.length, badgeTone: 'slate', group: '1. OPERASIONAL HARIAN' },
     { id: 'orders', label: 'Daftar Pesanan', icon: ShoppingBag, badge: data.uniqueOrderCount, badgeTone: 'rose', group: '1. OPERASIONAL HARIAN' },
     { id: 'products', label: 'Produk & Kategori', icon: Package, group: '1. OPERASIONAL HARIAN' },
-    { id: 'hpp', label: 'Harga Toko & HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
+    { id: 'hpp', label: 'Harga Jual & HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
     { id: 'ads', label: 'Iklan & Promo', icon: Megaphone, badge: channelAdsList.length, badgeTone: 'amber', group: '2. MODAL & BIAYA' },
     { id: 'tarif', label: 'Tarif Admin', icon: SlidersHorizontal, group: '2. MODAL & BIAYA' },
     { id: 'pricing', label: 'Kalkulator Harga', icon: Calculator, group: '2. MODAL & BIAYA' },
@@ -4084,7 +4084,7 @@ export default function App() {
                 <div>
                   <h2 className="text-sm font-extrabold tracking-tight">Alur Kerja Cepat — {currentChannel.name}</h2>
                   <p className={`text-[11px] ${th.muted}`}>
-                    Ikuti 4 langkah berurutan agar data omzet, Harga Toko Fix, HPP, iklan, dan margin bersih selalu akurat.
+                    Ikuti 4 langkah berurutan agar data omzet, Harga Jual Fix, HPP, iklan, dan margin bersih selalu akurat.
                   </p>
                 </div>
                 <span
@@ -4161,7 +4161,7 @@ export default function App() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1 text-xs font-bold">
-                      <span>Harga Toko &amp; HPP</span>
+                      <span>Harga Jual &amp; HPP</span>
                       <ArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5" />
                     </div>
                     <p className={`mt-0.5 text-[11px] font-medium ${data.zeroCount > 0 ? (darkMode ? 'text-amber-300' : 'text-amber-800') : (darkMode ? 'text-emerald-400' : 'text-emerald-700')}`}>
@@ -5592,7 +5592,7 @@ export default function App() {
                 <div>
                   <h2 className="text-base font-extrabold">Daftar Transaksi — {currentChannel.name}</h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Edit <strong>Harga Toko Fix</strong> &amp; <strong>Modal HPP Fix</strong> langsung di tabel, filter status kirim, atau cetak PDF packing list.
+                    Edit <strong>Harga Jual Fix</strong> &amp; <strong>Modal HPP Fix</strong> langsung di tabel, filter status kirim, atau cetak PDF packing list.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -5608,7 +5608,7 @@ export default function App() {
                     }`}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    {currentChannel.useFixedStorePrice !== false ? 'Harga Toko Fix: AKTIF' : 'Mode: Harga Excel'}
+                    {currentChannel.useFixedStorePrice !== false ? 'Harga Jual Fix: AKTIF' : 'Mode: Harga Excel'}
                   </button>
                   <div className="relative">
                     <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
@@ -5692,7 +5692,7 @@ export default function App() {
                       <th className="px-2.5 py-2.5">Daerah &amp; Kurir</th>
                       <th className="px-2.5 py-2.5">Produk &amp; Variasi</th>
                       <th className="px-2.5 py-2.5 text-right">Qty</th>
-                      <th className="px-2.5 py-2.5 text-right">Harga Toko Fix</th>
+                      <th className="px-2.5 py-2.5 text-right">Harga Jual Fix</th>
                       <th className="px-2.5 py-2.5 text-right">Admin</th>
                       <th className="px-2.5 py-2.5 text-right">Pack</th>
                       <th className="px-2.5 py-2.5 text-right">Modal HPP Fix</th>
@@ -5772,7 +5772,7 @@ export default function App() {
                               type="number"
                               value={r.unitPrice}
                               onChange={(e) => handleUpdateStorePrice(r.prod, r.vari, e.target.value)}
-                              title="Edit Harga Toko Fix satuan untuk produk & variasi ini"
+                              title="Edit Harga Jual Fix satuan untuk produk & variasi ini"
                               className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums outline-none ${th.input}`}
                             />
                             <div className={`mt-0.5 font-mono text-[10px] ${th.muted}`}>
@@ -6374,10 +6374,10 @@ export default function App() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold">
-                  Harga Toko &amp; Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
+                  Harga Jual &amp; Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
                 </h2>
                 <p className={`text-xs ${th.muted}`}>
-                  Harga Toko &amp; Modal HPP bersifat <strong>fix per SKU</strong> dan bisa diinput/diedit manual kapan saja.
+                  <strong>Harga Jual</strong> (kolom Pendapatan di Excel) &amp; <strong>Modal HPP</strong> bersifat <strong>fix per SKU</strong> dan bisa diinput/diedit manual kapan saja.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -6391,10 +6391,10 @@ export default function App() {
                         : 'border-emerald-300 bg-emerald-50 text-emerald-800'
                       : th.btnSoft
                   }`}
-                  title="Jika aktif, perhitungan omzet & margin memakai Harga Toko Fix di bawah (fallback ke harga Excel jika kosong)"
+                  title="Jika aktif, perhitungan omzet & margin memakai Harga Jual Fix di bawah (fallback ke harga Excel jika kosong)"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {useFixedPrice ? 'Pakai Harga Toko Fix: AKTIF' : 'Pakai Harga Excel'}
+                  {useFixedPrice ? 'Pakai Harga Jual Fix: AKTIF' : 'Pakai Harga Excel'}
                 </button>
                 <div className="relative">
                   <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
@@ -6416,7 +6416,7 @@ export default function App() {
                       : th.btnSoft
                   }`}
                 >
-                  Harga Kosong ({priceZeroCount})
+                  Harga Jual Kosong ({priceZeroCount})
                 </button>
                 <button
                   onClick={() => setFilterHppZero((v) => !v)}
@@ -6496,7 +6496,7 @@ export default function App() {
                   type="number"
                   value={newHpp.storePrice}
                   onChange={(e) => setNewHpp({ ...newHpp, storePrice: e.target.value })}
-                  placeholder="Harga Toko Fix (Rp)"
+                  placeholder="Harga Jual Fix (Rp)"
                   className={`rounded-lg border px-3 py-2 font-mono text-xs outline-none ${th.input}`}
                 />
                 <input
@@ -6520,7 +6520,7 @@ export default function App() {
                     <th className="px-2.5 py-2.5">Channel</th>
                     <th className="px-2.5 py-2.5">Kategori &amp; Nama Barang</th>
                     <th className="px-2.5 py-2.5">Variasi</th>
-                    <th className="px-2.5 py-2.5 text-right">Harga Toko Fix (Rp)</th>
+                    <th className="px-2.5 py-2.5 text-right">Harga Jual Fix (Rp)</th>
                     <th className="px-2.5 py-2.5 text-right">Modal HPP Fix (Rp)</th>
                     <th className="px-2.5 py-2.5 text-right">Est. Margin / pcs</th>
                     <th className="px-2.5 py-2.5 text-right">Aksi</th>
@@ -6530,7 +6530,7 @@ export default function App() {
                   {list.length === 0 ? (
                     <tr>
                       <td colSpan={8} className={`py-8 text-center ${th.muted}`}>
-                        Data Harga Toko &amp; HPP kosong untuk filter/channel ini.
+                        Data Harga Jual &amp; HPP kosong untuk filter/channel ini.
                       </td>
                     </tr>
                   ) : (
