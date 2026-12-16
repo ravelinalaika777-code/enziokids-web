@@ -2,48 +2,48 @@
 
 export const CATEGORY_COLOR_MAP = {
   amber: {
-    pill: 'bg-amber-500/15 text-amber-600 border-amber-500/30 dark:text-amber-300',
-    dot: 'bg-amber-500',
+    pill: 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    dot: 'bg-amber-600 dark:bg-amber-400',
     ring: 'ring-amber-500/40'
   },
   blue: {
-    pill: 'bg-blue-500/15 text-blue-600 border-blue-500/30 dark:text-blue-300',
-    dot: 'bg-blue-500',
+    pill: 'bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30',
+    dot: 'bg-blue-600 dark:bg-blue-400',
     ring: 'ring-blue-500/40'
   },
   pink: {
-    pill: 'bg-pink-500/15 text-pink-600 border-pink-500/30 dark:text-pink-300',
-    dot: 'bg-pink-500',
+    pill: 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-500/15 dark:text-pink-300 dark:border-pink-500/30',
+    dot: 'bg-pink-600 dark:bg-pink-400',
     ring: 'ring-pink-500/40'
   },
   rose: {
-    pill: 'bg-rose-500/15 text-rose-600 border-rose-500/30 dark:text-rose-300',
-    dot: 'bg-rose-500',
+    pill: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+    dot: 'bg-rose-600 dark:bg-rose-400',
     ring: 'ring-rose-500/40'
   },
   indigo: {
-    pill: 'bg-indigo-500/15 text-indigo-600 border-indigo-500/30 dark:text-indigo-300',
-    dot: 'bg-indigo-500',
+    pill: 'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+    dot: 'bg-indigo-600 dark:bg-indigo-400',
     ring: 'ring-indigo-500/40'
   },
   emerald: {
-    pill: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30 dark:text-emerald-300',
-    dot: 'bg-emerald-500',
+    pill: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+    dot: 'bg-emerald-600 dark:bg-emerald-400',
     ring: 'ring-emerald-500/40'
   },
   cyan: {
-    pill: 'bg-cyan-500/15 text-cyan-600 border-cyan-500/30 dark:text-cyan-300',
-    dot: 'bg-cyan-500',
+    pill: 'bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30',
+    dot: 'bg-cyan-600 dark:bg-cyan-400',
     ring: 'ring-cyan-500/40'
   },
   purple: {
-    pill: 'bg-purple-500/15 text-purple-600 border-purple-500/30 dark:text-purple-300',
-    dot: 'bg-purple-500',
+    pill: 'bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30',
+    dot: 'bg-purple-600 dark:bg-purple-400',
     ring: 'ring-purple-500/40'
   },
   slate: {
-    pill: 'bg-slate-500/15 text-slate-600 border-slate-500/30 dark:text-slate-300',
-    dot: 'bg-slate-400',
+    pill: 'bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30',
+    dot: 'bg-slate-600 dark:bg-slate-400',
     ring: 'ring-slate-500/40'
   }
 };

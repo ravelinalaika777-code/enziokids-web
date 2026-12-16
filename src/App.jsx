@@ -2015,10 +2015,10 @@ const CustomChartTooltip = ({ active, payload, label, darkMode }) => {
   const title = payload[0]?.payload?.fullLabel || label || payload[0]?.name;
   return (
     <div
-      className={`max-w-[280px] rounded-xl border px-3 py-2.5 text-xs shadow-xl backdrop-blur-md ${
+      className={`max-w-[280px] rounded-xl border px-3 py-2.5 text-xs shadow-lg ${
         darkMode
-          ? 'border-slate-700/80 bg-slate-900/95 text-slate-100'
-          : 'border-slate-200 bg-white/95 text-slate-900'
+          ? 'border-slate-700 bg-slate-900 text-slate-100'
+          : 'border-slate-300 bg-white text-slate-900'
       }`}
     >
       {title && <div className="mb-1.5 font-bold leading-snug">{title}</div>}
@@ -2042,10 +2042,10 @@ const RichAnalyticsTooltip = ({ active, payload, darkMode }) => {
   const item = payload[0]?.payload || {};
   return (
     <div
-      className={`rounded-xl border px-3 py-2.5 text-xs shadow-xl backdrop-blur-md ${
+      className={`rounded-xl border px-3 py-2.5 text-xs shadow-lg ${
         darkMode
-          ? 'border-slate-700/80 bg-slate-900/95 text-slate-100'
-          : 'border-slate-200 bg-white/95 text-slate-900'
+          ? 'border-slate-700 bg-slate-900 text-slate-100'
+          : 'border-slate-300 bg-white text-slate-900'
       }`}
     >
       <div className="mb-1.5 font-bold">{item.label || item.name}</div>
@@ -2420,6 +2420,13 @@ export default function App() {
   const csvInputRef = useRef(null);
   const restoreInputRef = useRef(null);
 
+  // Sync Tailwind dark class & body background with darkMode toggle
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkMode);
+    document.body.className = darkMode ? 'bg-[#070B14] text-slate-100' : 'bg-[#F4F6F9] text-slate-900';
+  }, [darkMode]);
+
   const th = useMemo(
     () =>
       darkMode
@@ -2440,20 +2447,21 @@ export default function App() {
               'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20 hover:from-sky-400 hover:to-indigo-500'
           }
         : {
-            canvas: 'bg-[#EDF3F9] text-slate-800',
-            sidebar: 'border-white/85 bg-white/68 text-slate-800',
-            topbar: 'border-white/85 bg-white/65 text-slate-800',
-            card: 'border-white/90 bg-white/72 text-slate-800 backdrop-blur-xl shadow-[0_10px_28px_-8px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.95)]',
-            subCard: 'border-white/80 bg-white/58 text-slate-800 backdrop-blur-md',
+            // Crisp Solid Light Mode UI (Zero Glass / Zero Blur / High Contrast)
+            canvas: 'bg-[#F4F6F9] text-slate-900',
+            sidebar: 'border-slate-200 bg-white text-slate-900',
+            topbar: 'border-slate-200 bg-white text-slate-900 shadow-xs',
+            card: 'border-slate-200 bg-white text-slate-900 shadow-sm',
+            subCard: 'border-slate-200 bg-slate-50 text-slate-900',
             input:
-              'border-slate-200/90 bg-white/85 text-slate-800 placeholder-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15',
-            thead: 'border-slate-200/80 bg-slate-100/75 text-slate-500',
-            trHover: 'border-slate-200/60 hover:bg-sky-500/[0.05]',
-            muted: 'text-slate-500',
+              'border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15',
+            thead: 'border-slate-200 bg-slate-100 text-slate-700',
+            trHover: 'border-slate-200 hover:bg-blue-50/70',
+            muted: 'text-slate-600',
             btnSoft:
-              'border-white/90 bg-white/75 text-slate-700 hover:bg-white',
+              'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 shadow-xs',
             btnPrimary:
-              'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20 hover:from-sky-400 hover:to-indigo-500'
+              'bg-blue-600 text-white shadow-sm hover:bg-blue-700'
           },
     [darkMode]
   );
@@ -3099,17 +3107,40 @@ export default function App() {
     rawRows.forEach((row, rIdx) => {
       const orderId = String(row['No. Pesanan'] || row['Order ID'] || row['order_id'] || row['No Pesanan'] || '').trim();
       const prod = String(row['Nama Produk'] || row['Product Name'] || row['Nama Barang'] || row['product_name'] || '').trim();
+
+      // Skip TikTok Shop export row-2 description/guide row (e.g. "Platform unique order ID.")
+      if (
+        orderId.toLowerCase().includes('platform unique order id') ||
+        prod.toLowerCase() === 'platform product name.' ||
+        String(row['Order Status'] || '').toLowerCase() === 'current order status.'
+      ) {
+        return;
+      }
+
       const vari = String(row['Nama Variasi'] || row['Variation'] || row['Variasi'] || row['variation'] || '-').trim() || '-';
-      const status = String(row['Status Pesanan'] || row['Order Status'] || row['Order Substatus'] || 'Aktif').trim();
+      const rawStatus = String(row['Status Pesanan'] || row['Order Status'] || row['Order Substatus'] || 'Aktif').trim();
+      const cancelReturnType = String(row['Cancelation/Return Type'] || row['Status Pembatalan/ Pengembalian'] || '').trim();
+      const returnedQty = parseNum(row['Sku Quantity of return'] || row['Returned quantity'] || 0);
+      const isReturnedItem =
+        returnedQty > 0 ||
+        cancelReturnType.toLowerCase().includes('return') ||
+        cancelReturnType.toLowerCase().includes('refund') ||
+        cancelReturnType.toLowerCase().includes('cancel');
+      const status = isReturnedItem && !rawStatus.toLowerCase().includes('batal') ? `Batal/Retur (${rawStatus})` : rawStatus;
+
       const province = String(row['Provinsi'] || row['Province'] || '').trim();
-      const city = String(row['Kota/Kabupaten'] || row['Kota'] || row['City'] || '').trim();
-      const courier = String(row['Opsi Pengiriman'] || row['Shipping Option'] || row['Kurir'] || '').trim();
+      const city = String(row['Kota/Kabupaten'] || row['Regency and City'] || row['Kota'] || row['City'] || '').trim();
+      const courier = String(
+        row['Opsi Pengiriman'] || row['Shipping Provider Name'] || row['Delivery Option'] || row['Shipping Option'] || row['Kurir'] || ''
+      ).trim();
       const payMethod = String(row['Metode Pembayaran'] || row['Payment Method'] || '').trim();
       const cancelReason = String(row['Alasan Pembatalan'] || row['Cancel Reason'] || '').trim();
       const trackingNo = String(row['No. Resi'] || row['Tracking ID'] || row['AWB'] || '').trim();
       const skuRef = String(row['Nomor Referensi SKU'] || row['Seller SKU'] || row['SKU'] || '').trim();
-      const skuMaster = String(row['SKU Induk'] || row['Product ID'] || '').trim();
+      const skuMaster = String(row['SKU Induk'] || row['SKU ID'] || row['Product ID'] || '').trim();
       const buyerNote = String(row['Catatan dari Pembeli'] || row['Buyer Message'] || row['Catatan'] || '').trim();
+      const creatorHandle = String(row['Creator Handle'] || '').trim();
+      const orderChannel = String(row['Order Channel'] || '').trim();
       const orderCreatedAt = String(row['Waktu Pesanan Dibuat'] || row['Created Time'] || row['Order Creation Time'] || '').trim();
       if (!detectedDateIso && orderCreatedAt) {
         detectedDateIso = extractIsoDate(orderCreatedAt);
@@ -3146,7 +3177,7 @@ export default function App() {
       const itemAdditiveSubsidy = diskonShopeeItem + tiktokPlatformItem;
 
       // Info-only store discounts already reflected inside Subtotal Pesanan (DO NOT double-deduct!)
-      const diskonTokoCoret = parseShopeeMoney(row['Diskon Dari Penjual'] || 0);
+      const diskonTokoCoret = parseShopeeMoney(row['Diskon Dari Penjual'] || row['SKU Seller Discount'] || 0);
       const paketDiskonPenjual = parseShopeeMoney(row['Paket Diskon (Diskon dari Penjual)'] || 0);
 
       // Order-level vouchers (will be proportionally allocated across items in the same order)
@@ -3194,6 +3225,8 @@ export default function App() {
         skuRef,
         skuMaster,
         buyerNote,
+        creatorHandle,
+        orderChannel,
         orderCreatedAt,
         prod,
         vari,
@@ -4193,23 +4226,23 @@ export default function App() {
               </div>
 
               <div
-                className={`rounded-2xl border p-4 backdrop-blur-xl transition hover:-translate-y-0.5 ${
+                className={`rounded-2xl border p-4 transition hover:-translate-y-0.5 ${
                   data.profit < 0
                     ? darkMode
-                      ? 'border-rose-400/30 bg-rose-950/35 shadow-[0_12px_30px_-8px_rgba(244,63,94,0.22),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                      : 'border-rose-200/90 bg-rose-50/75 shadow-[0_10px_28px_-8px_rgba(244,63,94,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]'
+                      ? 'border-rose-400/30 bg-rose-950/35 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(244,63,94,0.22)]'
+                      : 'border-rose-300 bg-rose-50 shadow-sm'
                     : darkMode
-                    ? 'border-emerald-400/25 bg-emerald-950/30 shadow-[0_12px_30px_-8px_rgba(16,185,129,0.2),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'border-emerald-200/90 bg-emerald-50/70 shadow-[0_10px_28px_-8px_rgba(16,185,129,0.12),inset_0_1px_0_rgba(255,255,255,0.9)]'
+                    ? 'border-emerald-400/25 bg-emerald-950/30 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(16,185,129,0.2)]'
+                    : 'border-emerald-300 bg-emerald-50 shadow-sm'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`text-xs font-semibold ${th.muted}`}>Margin / Keuntungan Akhir</span>
+                  <span className={`text-xs font-bold ${darkMode ? th.muted : 'text-slate-700'}`}>Margin / Keuntungan Akhir</span>
                   <span
                     className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                       data.profit < 0
-                        ? 'bg-rose-500/15 text-rose-500'
-                        : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        ? darkMode ? 'bg-rose-500/15 text-rose-400' : 'bg-rose-200 text-rose-800'
+                        : darkMode ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-200 text-emerald-800'
                     }`}
                   >
                     {data.marginPct.toFixed(1)}%
@@ -4217,7 +4250,9 @@ export default function App() {
                 </div>
                 <div
                   className={`mt-2 font-mono text-xl font-extrabold tracking-tight tabular-nums ${
-                    data.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                    data.profit < 0
+                      ? darkMode ? 'text-rose-400' : 'text-rose-700'
+                      : darkMode ? 'text-emerald-400' : 'text-emerald-700'
                   }`}
                 >
                   {formatRpSigned(data.profit)}
@@ -4236,64 +4271,78 @@ export default function App() {
                 <div className="text-xs font-extrabold">
                   Alur Hitung Pendapatan &amp; Subsidi Voucher ({currentChannel.platform || 'Marketplace'})
                 </div>
-                <span className={`text-[11px] ${th.muted}`}>
+                <span className={`text-[11px] font-medium ${th.muted}`}>
                   Harga Jual → Subsidi Platform → Pendapatan Toko − Voucher Kita − Admin &amp; Pack − HPP = Margin Akhir
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-7">
                 <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-semibold ${th.muted}`}>1. Harga Jual</div>
+                  <div className={`text-[10px] font-bold ${th.muted}`}>1. Harga Jual</div>
                   <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">Rp {rp(data.rev)}</div>
                   {(data.origPriceTotal || 0) > data.rev && (
                     <div className={`text-[10px] line-through ${th.muted}`}>Asli Rp {rp(data.origPriceTotal)}</div>
                   )}
                 </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-sky-500/30 bg-sky-500/10' : 'border-sky-200 bg-sky-50'}`}>
-                  <div className="text-[10px] font-bold text-sky-400">2. Subsidi {currentChannel.platform || 'Platform'}</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold text-sky-400 tabular-nums">
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-sky-500/30 bg-sky-500/10' : 'border-sky-300 bg-sky-50'}`}>
+                  <div className={`text-[10px] font-bold ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
+                    2. Subsidi {currentChannel.platform || 'Platform'}
+                  </div>
+                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
                     +Rp {rp(data.platformSubsidyTotal || 0)}
                   </div>
                   <div className={`text-[10px] ${th.muted}`}>Ditanggung platform</div>
                 </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-indigo-500/30 bg-indigo-500/10' : 'border-indigo-200 bg-indigo-50'}`}>
-                  <div className="text-[10px] font-bold text-indigo-400">3. Pendapatan Toko</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold text-indigo-400 tabular-nums">
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-indigo-500/30 bg-indigo-500/10' : 'border-indigo-300 bg-indigo-50'}`}>
+                  <div className={`text-[10px] font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
+                    3. Pendapatan Toko
+                  </div>
+                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
                     Rp {rp(data.storeRevenueTotal || data.rev)}
                   </div>
                   <div className={`text-[10px] ${th.muted}`}>Sebelum potongan kita</div>
                 </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-200 bg-amber-50'}`}>
-                  <div className="text-[10px] font-bold text-amber-400">4. Voucher Kita</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold text-amber-400 tabular-nums">
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-300 bg-amber-50'}`}>
+                  <div className={`text-[10px] font-bold ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
+                    4. Voucher Kita
+                  </div>
+                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
                     -Rp {rp(data.totalSellerVoucher || 0)}
                   </div>
                   <div className={`text-[10px] ${th.muted}`}>Ditanggung penjual</div>
                 </div>
                 <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-semibold ${th.muted}`}>5. Admin &amp; Pack</div>
+                  <div className={`text-[10px] font-bold ${th.muted}`}>5. Admin &amp; Pack</div>
                   <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">
                     -Rp {rp(data.admin + data.pack)}
                   </div>
                   <div className={`text-[10px] ${th.muted}`}>Admin {data.totalPct.toFixed(1)}%</div>
                 </div>
                 <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-semibold ${th.muted}`}>6. Modal HPP</div>
+                  <div className={`text-[10px] font-bold ${th.muted}`}>6. Modal HPP</div>
                   <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">-Rp {rp(data.hpp)}</div>
                   <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(data.netPayout)}</div>
                 </div>
                 <div
                   className={`rounded-xl border p-2.5 ${
                     data.profit < 0
-                      ? 'border-rose-500/40 bg-rose-500/10'
-                      : 'border-emerald-500/40 bg-emerald-500/10'
+                      ? darkMode ? 'border-rose-500/40 bg-rose-500/10' : 'border-rose-300 bg-rose-50'
+                      : darkMode ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-emerald-300 bg-emerald-50'
                   }`}
                 >
-                  <div className={`text-[10px] font-bold ${data.profit < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  <div
+                    className={`text-[10px] font-bold ${
+                      data.profit < 0
+                        ? darkMode ? 'text-rose-400' : 'text-rose-800'
+                        : darkMode ? 'text-emerald-400' : 'text-emerald-800'
+                    }`}
+                  >
                     7. Margin Akhir
                   </div>
                   <div
                     className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${
-                      data.profit < 0 ? 'text-rose-400' : 'text-emerald-400'
+                      data.profit < 0
+                        ? darkMode ? 'text-rose-400' : 'text-rose-700'
+                        : darkMode ? 'text-emerald-400' : 'text-emerald-700'
                     }`}
                   >
                     {formatRpSigned(data.profit)}
@@ -4391,35 +4440,36 @@ export default function App() {
               </div>
             </div>
 
-            {/* Row 3: MorphGlass Sales & Net Profit Area Chart */}
+            {/* Row 3: Sales & Net Profit Area Chart */}
             <div
-              className={`relative grid grid-cols-1 gap-5 overflow-hidden rounded-3xl border p-5 lg:grid-cols-12 ${
+              className={`relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border p-5 lg:grid-cols-12 ${
                 darkMode
                   ? 'border-white/[0.1] bg-gradient-to-br from-slate-900/65 via-slate-900/50 to-indigo-950/45 backdrop-blur-2xl shadow-[0_16px_42px_-12px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'border-white/90 bg-gradient-to-br from-white/78 via-white/62 to-sky-50/65 backdrop-blur-2xl shadow-[0_14px_38px_-12px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)]'
+                  : 'border-slate-200 bg-white shadow-sm'
               }`}
             >
-              {/* Soft Ambient Orbs Inside MorphGlass Card */}
-              <div
-                className={`pointer-events-none absolute -top-16 left-1/4 h-44 w-44 rounded-full blur-3xl ${
-                  darkMode ? 'bg-sky-500/15' : 'bg-sky-300/30'
-                }`}
-              />
-              <div
-                className={`pointer-events-none absolute -bottom-16 right-12 h-48 w-48 rounded-full blur-3xl ${
-                  darkMode ? 'bg-emerald-500/14' : 'bg-emerald-300/25'
-                }`}
-              />
+              {darkMode && (
+                <>
+                  <div className="pointer-events-none absolute -top-16 left-1/4 h-44 w-44 rounded-full bg-sky-500/15 blur-3xl" />
+                  <div className="pointer-events-none absolute -bottom-16 right-12 h-48 w-48 rounded-full bg-emerald-500/14 blur-3xl" />
+                </>
+              )}
               <div className="relative z-10 flex flex-col justify-between lg:col-span-4">
                 <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-sky-600 dark:text-sky-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
-                    LIVE GLASS ANALYTICS
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wider ${
+                      darkMode
+                        ? 'border-sky-500/25 bg-sky-500/10 text-sky-300'
+                        : 'border-blue-200 bg-blue-50 text-blue-700'
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                    LIVE ANALYTICS
                   </span>
                   <h2 className="mt-2.5 text-base font-extrabold tracking-tight">Sales &amp; Net Profit Report</h2>
                   <p className={`mt-0.5 text-xs ${th.muted}`}>Ringkasan omzet &amp; margin bersih {currentChannel.name}</p>
-                  <div className="mt-4 font-mono text-2xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.rev)}</div>
-                  <p className="mt-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  <div className="mt-4 font-mono text-2xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.storeRevenueTotal || data.rev)}</div>
+                  <p className={`mt-1.5 text-xs font-semibold ${darkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
                     Cair: Rp {rp(data.netPayout)} • HPP: Rp {rp(data.hpp)}
                   </p>
                 </div>
@@ -5635,12 +5685,12 @@ export default function App() {
                       <th className="px-2 py-2.5">Produk &amp; Variasi</th>
                       <th className="px-2 py-2.5 text-right">Qty</th>
                       <th className="px-2 py-2.5 text-right">Harga Jual</th>
-                      <th className="px-2 py-2.5 text-right text-sky-400">Subsidi Platform</th>
-                      <th className="px-2 py-2.5 text-right text-indigo-400">Pendapatan Toko</th>
-                      <th className="px-2 py-2.5 text-right text-amber-400">Voucher Kita</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>Subsidi Platform</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>Pendapatan Toko</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>Voucher Kita</th>
                       <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
                       <th className="px-2 py-2.5 text-right">HPP Satuan</th>
-                      <th className="px-2 py-2.5 text-right text-emerald-400">Margin Akhir</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>Margin Akhir</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -5664,11 +5714,11 @@ export default function App() {
                               r.profit < 0
                                 ? darkMode
                                   ? 'bg-rose-950/20'
-                                  : 'bg-rose-50/50'
+                                  : 'bg-rose-50'
                                 : r.unitHpp === 0
                                 ? darkMode
                                   ? 'bg-amber-950/20'
-                                  : 'bg-amber-50/50'
+                                  : 'bg-amber-50'
                                 : ''
                             }`}
                           >
@@ -5693,8 +5743,12 @@ export default function App() {
                                   title="Klik untuk melihat informasi status lengkap"
                                   className={`inline-flex max-w-[165px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-bold transition hover:opacity-85 ${
                                     r.shipCat === 'need_ship'
-                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                      ? darkMode
+                                        ? 'bg-amber-500/15 text-amber-400'
+                                        : 'border border-amber-300 bg-amber-100 text-amber-800'
+                                      : darkMode
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'border border-emerald-300 bg-emerald-100 text-emerald-800'
                                   }`}
                                 >
                                   <span className="truncate">{getShortStatusLabel(r.status)}</span>
@@ -5704,8 +5758,12 @@ export default function App() {
                                 <span
                                   className={`inline-flex min-w-[100px] items-center justify-center whitespace-nowrap rounded-full px-2.5 py-1 text-center text-[10.5px] font-bold ${
                                     r.shipCat === 'need_ship'
-                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                      ? darkMode
+                                        ? 'bg-amber-500/15 text-amber-400'
+                                        : 'border border-amber-300 bg-amber-100 text-amber-800'
+                                      : darkMode
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'border border-emerald-300 bg-emerald-100 text-emerald-800'
                                   }`}
                                 >
                                   {r.status}
@@ -5714,8 +5772,13 @@ export default function App() {
                             </td>
                             <td className={`px-2 py-2.5 text-[11px] ${th.muted}`}>
                               <div>{[r.city || r.province, r.courier].filter(Boolean).join(' • ') || '-'}</div>
+                              {r.creatorHandle && (
+                                <div className={`mt-0.5 text-[10px] font-semibold ${darkMode ? 'text-pink-400' : 'text-pink-700'}`}>
+                                  Kreator: @{r.creatorHandle}
+                                </div>
+                              )}
                               {r.buyerNote && (
-                                <div className="mt-0.5 text-[10px] text-amber-400" title={r.buyerNote}>
+                                <div className={`mt-0.5 text-[10px] font-medium ${darkMode ? 'text-amber-400' : 'text-amber-800'}`} title={r.buyerNote}>
                                   Catatan: {r.buyerNote}
                                 </div>
                               )}
@@ -5736,7 +5799,13 @@ export default function App() {
                             </td>
                             <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                               {pSub > 0 ? (
-                                <span className="inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-bold text-sky-400">
+                                <span
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                    darkMode
+                                      ? 'bg-sky-500/15 text-sky-400'
+                                      : 'border border-sky-300 bg-sky-100 text-sky-800'
+                                  }`}
+                                >
                                   +Rp {rp(pSub)}
                                 </span>
                               ) : (
@@ -5744,18 +5813,18 @@ export default function App() {
                               )}
                             </td>
                             <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className="font-bold text-indigo-400">Rp {rp(sRev)}</div>
+                              <div className={`font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-700'}`}>Rp {rp(sRev)}</div>
                               <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(r.payout ?? sRev - sVch - feeTotal)}</div>
                             </td>
                             <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                               {sVch > 0 ? (
-                                <span className="font-semibold text-amber-400">-Rp {rp(sVch)}</span>
+                                <span className={`font-bold ${darkMode ? 'text-amber-400' : 'text-amber-700'}`}>-Rp {rp(sVch)}</span>
                               ) : (
                                 <span className={th.muted}>-</span>
                               )}
                             </td>
                             <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div>-Rp {rp(feeTotal)}</div>
+                              <div className="font-medium">-Rp {rp(feeTotal)}</div>
                               <div className={`text-[10px] ${th.muted}`}>
                                 Adm {rp(r.admin)}{r.pack > 0 ? ` • Pck ${rp(r.pack)}` : ''}
                               </div>
@@ -5770,7 +5839,9 @@ export default function App() {
                             </td>
                             <td
                               className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                                r.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                                r.profit < 0
+                                  ? darkMode ? 'text-rose-400' : 'text-rose-700'
+                                  : darkMode ? 'text-emerald-400' : 'text-emerald-700'
                               }`}
                             >
                               {formatRpSigned(r.profit)}
@@ -5946,12 +6017,12 @@ export default function App() {
                       <th className="px-2 py-2.5">Variasi</th>
                       <th className="px-2 py-2.5 text-right">Qty</th>
                       <th className="px-2 py-2.5 text-right">Harga Jual</th>
-                      <th className="px-2 py-2.5 text-right text-sky-400">Subsidi Platform</th>
-                      <th className="px-2 py-2.5 text-right text-indigo-400">Pendapatan Toko</th>
-                      <th className="px-2 py-2.5 text-right text-amber-400">Voucher Kita</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>Subsidi Platform</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>Pendapatan Toko</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>Voucher Kita</th>
                       <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
                       <th className="px-2 py-2.5 text-right">HPP</th>
-                      <th className="px-2 py-2.5 text-right text-emerald-400">Margin Akhir</th>
+                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>Margin Akhir</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -5988,7 +6059,13 @@ export default function App() {
                           </td>
                           <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                             {pSub > 0 ? (
-                              <span className="inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-400">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                  darkMode
+                                    ? 'bg-sky-500/15 text-sky-400'
+                                    : 'border border-sky-300 bg-sky-100 text-sky-800'
+                                }`}
+                              >
                                 +Rp {rp(pSub)}
                               </span>
                             ) : (
@@ -5996,27 +6073,33 @@ export default function App() {
                             )}
                           </td>
                           <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className="font-bold text-indigo-400">Rp {rp(sRev)}</div>
+                            <div className={`font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-700'}`}>Rp {rp(sRev)}</div>
                             <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(p.payout ?? sRev - sVch - feeTotal)}</div>
                           </td>
                           <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                             {sVch > 0 ? (
-                              <span className="font-semibold text-amber-400">-Rp {rp(sVch)}</span>
+                              <span className={`font-bold ${darkMode ? 'text-amber-400' : 'text-amber-700'}`}>-Rp {rp(sVch)}</span>
                             ) : (
                               <span className={th.muted}>-</span>
                             )}
                           </td>
                           <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div>-Rp {rp(feeTotal)}</div>
+                            <div className="font-medium">-Rp {rp(feeTotal)}</div>
                             <div className={`text-[10px] ${th.muted}`}>
                               Adm {rp(p.admin)}{p.pack > 0 ? ` • Pck ${rp(p.pack)}` : ''}
                             </div>
                           </td>
                           <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div>-Rp {rp(p.totalHpp)}</div>
+                            <div className="font-medium">-Rp {rp(p.totalHpp)}</div>
                             <div className={`text-[10px] ${th.muted}`}>@Rp {rp(p.unitHpp)}</div>
                           </td>
-                          <td className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${p.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          <td
+                            className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                              p.profit < 0
+                                ? darkMode ? 'text-rose-400' : 'text-rose-700'
+                                : darkMode ? 'text-emerald-400' : 'text-emerald-700'
+                            }`}
+                          >
                             <div>{formatRpSigned(p.profit)}</div>
                             <div className="text-[10px] opacity-80">{p.marginPct.toFixed(1)}%</div>
                           </td>
@@ -6026,17 +6109,17 @@ export default function App() {
                   </tbody>
                   {filtered.length > 0 && (
                     <tfoot>
-                      <tr className={`font-bold ${th.subCard}`}>
+                      <tr className={`border-t-2 font-bold ${darkMode ? 'border-slate-700 bg-slate-900/60' : 'border-slate-300 bg-slate-100 text-slate-900'}`}>
                         <td colSpan={3} className="px-2 py-2.5">TOTAL PRODUK</td>
                         <td className="px-2 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
                         <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">Rp {rp(totals.rev)}</td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-sky-400">
+                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
                           {totals.platformSubsidy > 0 ? `+Rp ${rp(totals.platformSubsidy)}` : '-'}
                         </td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-indigo-400">
+                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
                           Rp {rp(totals.storeRevenue)}
                         </td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-amber-400">
+                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
                           {totals.sellerVoucher > 0 ? `-Rp ${rp(totals.sellerVoucher)}` : '-'}
                         </td>
                         <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -6045,7 +6128,13 @@ export default function App() {
                         <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                           -Rp {rp(totals.hpp)}
                         </td>
-                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${totals.profit < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                        <td
+                          className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
+                            totals.profit < 0
+                              ? darkMode ? 'text-rose-400' : 'text-rose-700'
+                              : darkMode ? 'text-emerald-400' : 'text-emerald-700'
+                          }`}
+                        >
                           {formatRpSigned(totals.profit)}
                         </td>
                       </tr>
@@ -8210,24 +8299,15 @@ export default function App() {
 
   return (
     <div className={`relative min-h-screen w-full font-sans antialiased transition-colors duration-300 ${th.canvas}`}>
-      {/* Soothing Ambient Aurora Mesh Backdrop for Glassmorphism */}
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-        {darkMode ? (
-          <>
-            <div className="absolute -left-24 -top-24 h-[460px] w-[460px] rounded-full bg-sky-600/[0.13] blur-[110px]" />
-            <div className="absolute right-[-80px] top-[12%] h-[420px] w-[420px] rounded-full bg-emerald-500/[0.09] blur-[120px]" />
-            <div className="absolute bottom-[-120px] left-[32%] h-[480px] w-[480px] rounded-full bg-indigo-500/[0.12] blur-[130px]" />
-            <div className="absolute bottom-[10%] right-[20%] h-[320px] w-[320px] rounded-full bg-pink-500/[0.07] blur-[110px]" />
-          </>
-        ) : (
-          <>
-            <div className="absolute -left-24 -top-24 h-[480px] w-[480px] rounded-full bg-sky-300/35 blur-[105px]" />
-            <div className="absolute right-[-60px] top-[8%] h-[440px] w-[440px] rounded-full bg-emerald-200/35 blur-[110px]" />
-            <div className="absolute bottom-[-100px] left-[28%] h-[500px] w-[500px] rounded-full bg-indigo-200/35 blur-[120px]" />
-            <div className="absolute bottom-[12%] right-[16%] h-[340px] w-[340px] rounded-full bg-rose-200/30 blur-[105px]" />
-          </>
-        )}
-      </div>
+      {/* Ambient Aurora Mesh Backdrop (Dark Mode only — Light Mode stays crisp & solid) */}
+      {darkMode && (
+        <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+          <div className="absolute -left-24 -top-24 h-[460px] w-[460px] rounded-full bg-sky-600/[0.13] blur-[110px]" />
+          <div className="absolute right-[-80px] top-[12%] h-[420px] w-[420px] rounded-full bg-emerald-500/[0.09] blur-[120px]" />
+          <div className="absolute bottom-[-120px] left-[32%] h-[480px] w-[480px] rounded-full bg-indigo-500/[0.12] blur-[130px]" />
+          <div className="absolute bottom-[10%] right-[20%] h-[320px] w-[320px] rounded-full bg-pink-500/[0.07] blur-[110px]" />
+        </div>
+      )}
 
       {/* Pink Sparkle Cursor Canvas Overlay */}
       <PinkSparkleCursor enabled={db.ui?.sparkleCursor !== false} />
@@ -8423,13 +8503,15 @@ export default function App() {
         {/* WEB & DESKTOP TOP BAR */}
         <div
           style={{ WebkitAppRegion: 'drag' }}
-          className={`sticky top-0 z-40 flex h-11 w-full items-center justify-between border-b px-4 text-[11px] backdrop-blur-2xl select-none ${
+          className={`sticky top-0 z-40 flex h-11 w-full items-center justify-between border-b px-4 text-[11px] select-none ${
+            darkMode ? 'backdrop-blur-2xl' : ''
+          } ${
             typeof window !== 'undefined' && window.enziokidsNative?.platform === 'darwin' ? 'pl-24' : 'pl-4'
           } ${th.topbar}`}
         >
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1.5 font-bold tracking-tight truncate">
-              <AppWindow className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+              <AppWindow className={`h-3.5 w-3.5 shrink-0 ${darkMode ? 'text-sky-400' : 'text-blue-600'}`} />
               <span>EnzioKids Admin</span>
               <span className={`hidden font-normal sm:inline truncate ${th.muted}`}>— {currentChannel.name}</span>
             </span>
@@ -8440,12 +8522,20 @@ export default function App() {
               onClick={() => setGhSyncOpen(true)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition ${
                 ghSyncState.status === 'synced'
-                  ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                  ? darkMode
+                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   : ghSyncState.status === 'syncing'
-                  ? 'border-blue-500/35 bg-blue-500/15 text-blue-400'
+                  ? darkMode
+                    ? 'border-blue-500/35 bg-blue-500/15 text-blue-400'
+                    : 'border-blue-300 bg-blue-50 text-blue-800'
                   : ghSyncState.status === 'error'
-                  ? 'border-rose-500/35 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
-                  : 'border-slate-600/40 bg-slate-500/10 text-slate-400 hover:border-blue-500/40 hover:text-blue-400'
+                  ? darkMode
+                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+                    : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                  : darkMode
+                  ? 'border-slate-600/40 bg-slate-500/10 text-slate-300 hover:border-blue-500/40 hover:text-blue-400'
+                  : 'border-slate-300 bg-slate-100 text-slate-800 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700'
               }`}
               title="Atur & Sinkronkan Data Otomatis ke Repo Private GitHub"
             >
@@ -8464,14 +8554,24 @@ export default function App() {
                   : 'Hubungkan GitHub'}
               </span>
             </button>
-            <span className="hidden items-center gap-1 rounded-full border border-slate-700/40 bg-slate-500/10 px-2.5 py-1 text-[10.5px] font-semibold sm:inline-flex">
-              <User className="h-3 w-3 text-sky-400" />
+            <span
+              className={`hidden items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold sm:inline-flex ${
+                darkMode
+                  ? 'border-slate-700/60 bg-slate-800/60 text-slate-200'
+                  : 'border-slate-300 bg-slate-100 text-slate-800'
+              }`}
+            >
+              <User className={`h-3 w-3 ${darkMode ? 'text-sky-400' : 'text-blue-600'}`} />
               {authSession?.username || 'admin'}
             </span>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[10.5px] font-bold text-rose-400 transition hover:bg-rose-500/20"
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition ${
+                darkMode
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
+                  : 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+              }`}
               title="Keluar dari akun"
             >
               <LogOut className="h-3 w-3" />
@@ -8484,13 +8584,15 @@ export default function App() {
         {mobileMenuOpen && (
           <div
             onClick={() => setMobileMenuOpen(false)}
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs lg:hidden"
+            className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           />
         )}
 
         {/* COLLAPSIBLE LEFT SIDEBAR */}
         <aside
-          className={`fixed inset-y-0 left-0 z-50 flex flex-col justify-between border-r backdrop-blur-2xl transition-all duration-200 lg:sticky lg:top-9 lg:h-[calc(100vh-2.25rem)] ${
+          className={`fixed inset-y-0 left-0 z-50 flex flex-col justify-between border-r transition-all duration-200 lg:sticky lg:top-11 lg:h-[calc(100vh-2.75rem)] ${
+            darkMode ? 'backdrop-blur-2xl' : ''
+          } ${
             th.sidebar
           } ${sidebarCollapsed ? 'w-[72px] px-2.5' : 'w-[260px] px-3.5'} ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
@@ -8676,9 +8778,11 @@ export default function App() {
 
         {/* WORKSPACE COLUMN */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* STICKY GLASSMORPHIC TOPBAR */}
+          {/* STICKY WORKSPACE HEADER */}
           <header
-            className={`sticky top-9 z-30 flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 backdrop-blur-2xl sm:px-6 ${th.topbar}`}
+            className={`sticky top-11 z-30 flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 ${
+              darkMode ? 'backdrop-blur-2xl' : ''
+            } ${th.topbar}`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <button
