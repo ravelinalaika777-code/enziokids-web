@@ -881,6 +881,21 @@ const lookupChannelHpp = (db, channelId, prod, vari, rowHint = null) => {
   return 0;
 };
 
+const lookupChannelStorePrice = (db, channelId, prod, vari) => {
+  const map = (db.hppByChannel && db.hppByChannel[channelId]) || {};
+  const key = `${prod}|||${vari}`;
+  if (map[key] && Number(map[key].storePrice) > 0) return Number(map[key].storePrice);
+
+  const np = normText(prod);
+  const nv = normText(vari);
+  for (const obj of Object.values(map)) {
+    if (normText(obj.prod) === np && normText(obj.vari) === nv && Number(obj.storePrice) > 0) {
+      return Number(obj.storePrice);
+    }
+  }
+  return 0;
+};
+
 const getChannelMarketingItems = (db, channelId, fileFilterId = '__all__', usedFiles = [], dateRange = null) => {
   const allItems = (db.adsByChannel && db.adsByChannel[channelId]) || [];
   const inRange = (d) => {
@@ -926,6 +941,7 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
   const totalPct = (Number(ch.adminPct) || 0) + (Number(ch.programPct) || 0) + extraPct;
   const packFee = Number(ch.packingFee) || 0;
   const packingMode = ch.packingMode || 'per_qty';
+  const useFixedStorePrice = ch.useFixedStorePrice !== false;
 
   let qtyTotal = 0;
   let rev = 0;
@@ -955,8 +971,12 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
         return;
       }
       const qty = Math.max(1, Number(o.qty) || 1);
-      const r = Number(o.rev) || 0;
-      const unitPrice = Number(o.unitPrice) > 0 ? Number(o.unitPrice) : Math.round(r / qty);
+      const excelRev = Number(o.rev) || 0;
+      const excelUnitPrice = Number(o.unitPrice) > 0 ? Number(o.unitPrice) : Math.round(excelRev / qty);
+      const fixedUnitPrice = lookupChannelStorePrice(db, channelId, o.prod, o.vari);
+      const usingFixedPrice = useFixedStorePrice && fixedUnitPrice > 0;
+      const unitPrice = usingFixedPrice ? fixedUnitPrice : excelUnitPrice;
+      const r = usingFixedPrice ? fixedUnitPrice * qty : excelRev;
 
       const cleanOid = String(o.orderId || '').trim();
       const orderKey = cleanOid && cleanOid !== '-' ? `oid::${cleanOid}` : `${f.id}::row_${idx}`;
@@ -1003,6 +1023,9 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
         fileId: f.id,
         reportDate: f.reportDate,
         qty,
+        excelRev,
+        fixedUnitPrice,
+        usingFixedPrice,
         unitPrice,
         rev: r,
         admin: adm,
@@ -2180,11 +2203,12 @@ export default function App() {
   const [filterOrderZero, setFilterOrderZero] = useState(false);
   const [filterOrderNeg, setFilterOrderNeg] = useState(false);
   const [filterHppZero, setFilterHppZero] = useState(false);
+  const [filterPriceZero, setFilterPriceZero] = useState(false);
   const [filterShipStatus, setFilterShipStatus] = useState('all');
 
-  // Add HPP Inline Form
+  // Add HPP & Harga Toko Inline Form
   const [showAddHpp, setShowAddHpp] = useState(false);
-  const [newHpp, setNewHpp] = useState({ prod: '', vari: '', hpp: '' });
+  const [newHpp, setNewHpp] = useState({ prod: '', vari: '', storePrice: '', hpp: '' });
 
   // Ads, Voucher & Giveaway Form State
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -2883,23 +2907,89 @@ export default function App() {
     setFilterOrderZero(false);
     setFilterOrderNeg(false);
     setFilterHppZero(false);
+    setFilterPriceZero(false);
     setFilterShipStatus('all');
     setMobileMenuOpen(false);
   };
 
+  const findExistingSkuKey = (map, prod, vari) => {
+    const exactKey = `${prod}|||${vari}`;
+    if (map[exactKey]) return exactKey;
+    const np = normText(prod);
+    const nv = normText(vari);
+    for (const [k, obj] of Object.entries(map)) {
+      if (normText(obj?.prod) === np && normText(obj?.vari) === nv) return k;
+    }
+    return exactKey;
+  };
+
   const handleUpdateHpp = (prod, vari, newVal) => {
     const val = Math.max(0, Math.round(Number(newVal) || 0));
-    const key = `${prod}|||${vari}`;
+    setDb((prev) => {
+      const chMap = prev.hppByChannel[activeChannel] || {};
+      const key = findExistingSkuKey(chMap, prod, vari);
+      const existing = chMap[key] || {};
+      return {
+        ...prev,
+        hppByChannel: {
+          ...prev.hppByChannel,
+          [activeChannel]: {
+            ...chMap,
+            [key]: {
+              ...existing,
+              prod: existing.prod || prod,
+              vari: existing.vari || vari,
+              storePrice: Number(existing.storePrice) || 0,
+              hpp: val
+            }
+          }
+        }
+      };
+    });
+  };
+
+  const handleUpdateStorePrice = (prod, vari, newVal) => {
+    const val = Math.max(0, Math.round(Number(newVal) || 0));
+    setDb((prev) => {
+      const chMap = prev.hppByChannel[activeChannel] || {};
+      const key = findExistingSkuKey(chMap, prod, vari);
+      const existing = chMap[key] || {};
+      return {
+        ...prev,
+        hppByChannel: {
+          ...prev.hppByChannel,
+          [activeChannel]: {
+            ...chMap,
+            [key]: {
+              ...existing,
+              prod: existing.prod || prod,
+              vari: existing.vari || vari,
+              storePrice: val,
+              hpp: Number(existing.hpp) || 0
+            }
+          }
+        }
+      };
+    });
+  };
+
+  const handleToggleFixedStorePrice = () => {
+    const nextVal = !(currentChannel.useFixedStorePrice !== false);
     setDb((prev) => ({
       ...prev,
-      hppByChannel: {
-        ...prev.hppByChannel,
+      channels: {
+        ...prev.channels,
         [activeChannel]: {
-          ...(prev.hppByChannel[activeChannel] || {}),
-          [key]: { prod, vari, hpp: val }
+          ...(prev.channels[activeChannel] || {}),
+          useFixedStorePrice: nextVal
         }
       }
     }));
+    showToast(
+      nextVal
+        ? `Mode Harga Toko Fix AKTIF untuk ${currentChannel.short}`
+        : `Mode Harga Excel aktif untuk ${currentChannel.short}`
+    );
   };
 
   const handleDeleteHpp = (key) => {
@@ -2911,41 +3001,66 @@ export default function App() {
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: nextMap }
       };
     });
-    showToast('Item HPP dihapus');
+    showToast('Item Harga Toko & HPP dihapus');
   };
 
   const handleAddHppSubmit = (e) => {
     e.preventDefault();
     const prod = newHpp.prod.trim();
     const vari = newHpp.vari.trim() || '-';
+    const sp = Math.max(0, Math.round(Number(newHpp.storePrice) || 0));
     const val = Math.max(0, Math.round(Number(newHpp.hpp) || 0));
     if (!prod) return showToast('Isi nama barang terlebih dahulu', 'warn');
-    handleUpdateHpp(prod, vari, val);
-    setNewHpp({ prod: '', vari: '', hpp: '' });
+    setDb((prev) => {
+      const chMap = prev.hppByChannel[activeChannel] || {};
+      const key = findExistingSkuKey(chMap, prod, vari);
+      return {
+        ...prev,
+        hppByChannel: {
+          ...prev.hppByChannel,
+          [activeChannel]: {
+            ...chMap,
+            [key]: { prod, vari, storePrice: sp, hpp: val }
+          }
+        }
+      };
+    });
+    setNewHpp({ prod: '', vari: '', storePrice: '', hpp: '' });
     setShowAddHpp(false);
-    showToast(`HPP ditambahkan ke ${currentChannel.short}`);
+    showToast(`Harga Toko & HPP ditambahkan ke ${currentChannel.short}`);
   };
 
   const handleAutoFillHpp = () => {
     const map = { ...(db.hppByChannel[activeChannel] || {}) };
-    let filled = 0;
+    let filledHpp = 0;
+    let filledPrice = 0;
     Object.keys(map).forEach((k) => {
       const item = map[k];
-      if (Number(item.hpp) > 0) return;
-      const sibling = Object.values(map).find((x) => normText(x.prod) === normText(item.prod) && Number(x.hpp) > 0);
-      if (sibling) {
-        map[k] = { ...item, hpp: sibling.hpp };
-        filled++;
+      let nextItem = { ...item };
+      if (!(Number(nextItem.hpp) > 0)) {
+        const sibling = Object.values(map).find((x) => normText(x.prod) === normText(item.prod) && Number(x.hpp) > 0);
+        if (sibling) {
+          nextItem.hpp = sibling.hpp;
+          filledHpp++;
+        }
       }
+      if (!(Number(nextItem.storePrice) > 0)) {
+        const siblingP = Object.values(map).find((x) => normText(x.prod) === normText(item.prod) && Number(x.storePrice) > 0);
+        if (siblingP) {
+          nextItem.storePrice = siblingP.storePrice;
+          filledPrice++;
+        }
+      }
+      map[k] = nextItem;
     });
-    if (filled > 0) {
+    if (filledHpp > 0 || filledPrice > 0) {
       setDb((prev) => ({
         ...prev,
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: map }
       }));
-      showToast(`Auto-isi berhasil untuk ${filled} variasi di ${currentChannel.short}`);
+      showToast(`Auto-isi berhasil: ${filledPrice} Harga Toko & ${filledHpp} HPP di ${currentChannel.short}`);
     } else {
-      showToast('Tidak ada HPP kosong yang cocok dengan produk sejenis', 'warn');
+      showToast('Tidak ada Harga Toko / HPP kosong yang cocok dengan produk sejenis', 'warn');
     }
   };
 
@@ -3079,7 +3194,12 @@ export default function App() {
         }
         const key = `${prod}|||${vari}`;
         if (!newHppEntries[key]) {
-          newHppEntries[key] = { prod, vari, hpp: lookupChannelHpp(db, activeChannel, prod, vari) };
+          newHppEntries[key] = {
+            prod,
+            vari,
+            storePrice: lookupChannelStorePrice(db, activeChannel, prod, vari) || unitPrice || 0,
+            hpp: lookupChannelHpp(db, activeChannel, prod, vari)
+          };
         }
       }
 
@@ -3943,7 +4063,7 @@ export default function App() {
     { id: 'files', label: 'File Laporan', icon: FolderKanban, badge: channelFiles.length, badgeTone: 'slate', group: '1. OPERASIONAL HARIAN' },
     { id: 'orders', label: 'Daftar Pesanan', icon: ShoppingBag, badge: data.uniqueOrderCount, badgeTone: 'rose', group: '1. OPERASIONAL HARIAN' },
     { id: 'products', label: 'Produk & Kategori', icon: Package, group: '1. OPERASIONAL HARIAN' },
-    { id: 'hpp', label: 'Modal HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
+    { id: 'hpp', label: 'Harga Toko & HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
     { id: 'ads', label: 'Iklan & Promo', icon: Megaphone, badge: channelAdsList.length, badgeTone: 'amber', group: '2. MODAL & BIAYA' },
     { id: 'tarif', label: 'Tarif Admin', icon: SlidersHorizontal, group: '2. MODAL & BIAYA' },
     { id: 'pricing', label: 'Kalkulator Harga', icon: Calculator, group: '2. MODAL & BIAYA' },
@@ -3964,7 +4084,7 @@ export default function App() {
                 <div>
                   <h2 className="text-sm font-extrabold tracking-tight">Alur Kerja Cepat — {currentChannel.name}</h2>
                   <p className={`text-[11px] ${th.muted}`}>
-                    Ikuti 4 langkah berurutan agar data omzet, HPP, iklan, dan margin bersih selalu akurat.
+                    Ikuti 4 langkah berurutan agar data omzet, Harga Toko Fix, HPP, iklan, dan margin bersih selalu akurat.
                   </p>
                 </div>
                 <span
@@ -4041,11 +4161,11 @@ export default function App() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1 text-xs font-bold">
-                      <span>Lengkapi Modal HPP</span>
+                      <span>Harga Toko &amp; HPP</span>
                       <ArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5" />
                     </div>
                     <p className={`mt-0.5 text-[11px] font-medium ${data.zeroCount > 0 ? (darkMode ? 'text-amber-300' : 'text-amber-800') : (darkMode ? 'text-emerald-400' : 'text-emerald-700')}`}>
-                      {data.zeroCount > 0 ? `${rp(data.zeroCount)} HPP masih kosong` : 'Semua HPP lengkap ✓'}
+                      {data.zeroCount > 0 ? `${rp(data.zeroCount)} HPP masih kosong` : 'Harga fix & HPP siap ✓'}
                     </p>
                   </div>
                 </button>
@@ -5472,10 +5592,24 @@ export default function App() {
                 <div>
                   <h2 className="text-base font-extrabold">Daftar Transaksi — {currentChannel.name}</h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Filter pesanan Perlu Dikirim / Sudah Dikirim, edit Modal Satuan langsung, atau cetak PDF packing list.
+                    Edit <strong>Harga Toko Fix</strong> &amp; <strong>Modal HPP Fix</strong> langsung di tabel, filter status kirim, atau cetak PDF packing list.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleFixedStorePrice}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      currentChannel.useFixedStorePrice !== false
+                        ? darkMode
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : th.btnSoft
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {currentChannel.useFixedStorePrice !== false ? 'Harga Toko Fix: AKTIF' : 'Mode: Harga Excel'}
+                  </button>
                   <div className="relative">
                     <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
                     <input
@@ -5558,10 +5692,10 @@ export default function App() {
                       <th className="px-2.5 py-2.5">Daerah &amp; Kurir</th>
                       <th className="px-2.5 py-2.5">Produk &amp; Variasi</th>
                       <th className="px-2.5 py-2.5 text-right">Qty</th>
-                      <th className="px-2.5 py-2.5 text-right">Total</th>
+                      <th className="px-2.5 py-2.5 text-right">Harga Toko Fix</th>
                       <th className="px-2.5 py-2.5 text-right">Admin</th>
                       <th className="px-2.5 py-2.5 text-right">Pack</th>
-                      <th className="px-2.5 py-2.5 text-right">Modal Satuan</th>
+                      <th className="px-2.5 py-2.5 text-right">Modal HPP Fix</th>
                       <th className="px-2.5 py-2.5 text-right">Margin</th>
                     </tr>
                   </thead>
@@ -5633,7 +5767,18 @@ export default function App() {
                             />
                           </td>
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{r.qty}</td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.rev)}</td>
+                          <td className="px-2.5 py-2.5 text-right">
+                            <input
+                              type="number"
+                              value={r.unitPrice}
+                              onChange={(e) => handleUpdateStorePrice(r.prod, r.vari, e.target.value)}
+                              title="Edit Harga Toko Fix satuan untuk produk & variasi ini"
+                              className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums outline-none ${th.input}`}
+                            />
+                            <div className={`mt-0.5 font-mono text-[10px] ${th.muted}`}>
+                              {r.qty > 1 ? `Total Rp ${rp(r.rev)}` : r.usingFixedPrice ? 'Fix ✓' : 'Excel'}
+                            </div>
+                          </td>
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.admin)}</td>
                           <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.pack)}</td>
                           <td className="px-2.5 py-2.5 text-right">
@@ -6200,15 +6345,21 @@ export default function App() {
       case 'hpp': {
         const q = hppSearch.toLowerCase();
         const kwCats = db.keywordCategories || DEFAULT_KEYWORD_CATEGORIES;
+        const useFixedPrice = currentChannel.useFixedStorePrice !== false;
+        const packPerPcs = Number(currentChannel.packingFee) || 0;
         let hppZeroCount = 0;
+        let priceZeroCount = 0;
         const allItems = [];
         Object.entries(channelHppMap).forEach(([k, obj]) => {
           const val = Number(obj.hpp) || 0;
+          const sp = Number(obj.storePrice) || 0;
           if (val === 0) hppZeroCount++;
-          allItems.push({ key: k, prod: obj.prod, vari: obj.vari, hpp: val });
+          if (sp === 0) priceZeroCount++;
+          allItems.push({ key: k, prod: obj.prod, vari: obj.vari, storePrice: sp, hpp: val });
         });
         const list = allItems.filter((it) => {
           if (filterHppZero && it.hpp > 0) return false;
+          if (filterPriceZero && it.storePrice > 0) return false;
           if (selectedCategoryId !== 'all') {
             const cat = categorizeProduct(it.prod, kwCats);
             if (cat.id !== selectedCategoryId) return false;
@@ -6223,11 +6374,28 @@ export default function App() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold">
-                  Data Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
+                  Harga Toko &amp; Modal HPP — {currentChannel.name} ({list.length}/{Object.keys(channelHppMap).length} SKU)
                 </h2>
-                <p className={`text-xs ${th.muted}`}>Dipisah per toko dan otomatis dikelompokkan berdasarkan kata kunci kategori.</p>
+                <p className={`text-xs ${th.muted}`}>
+                  Harga Toko &amp; Modal HPP bersifat <strong>fix per SKU</strong> dan bisa diinput/diedit manual kapan saja.
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleFixedStorePrice}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    useFixedPrice
+                      ? darkMode
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : th.btnSoft
+                  }`}
+                  title="Jika aktif, perhitungan omzet & margin memakai Harga Toko Fix di bawah (fallback ke harga Excel jika kosong)"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {useFixedPrice ? 'Pakai Harga Toko Fix: AKTIF' : 'Pakai Harga Excel'}
+                </button>
                 <div className="relative">
                   <Search className={`pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 ${th.muted}`} />
                   <input
@@ -6239,9 +6407,25 @@ export default function App() {
                   />
                 </div>
                 <button
+                  onClick={() => setFilterPriceZero((v) => !v)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                    filterPriceZero
+                      ? darkMode
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                        : 'border-blue-400 bg-blue-50 text-blue-800'
+                      : th.btnSoft
+                  }`}
+                >
+                  Harga Kosong ({priceZeroCount})
+                </button>
+                <button
                   onClick={() => setFilterHppZero((v) => !v)}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                    filterHppZero ? 'border-amber-500 bg-amber-500/15 text-amber-500' : th.btnSoft
+                    filterHppZero
+                      ? darkMode
+                        ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                        : 'border-amber-400 bg-amber-50 text-amber-800'
+                      : th.btnSoft
                   }`}
                 >
                   HPP Kosong ({hppZeroCount})
@@ -6265,7 +6449,7 @@ export default function App() {
                   onClick={() => setShowAddHpp((v) => !v)}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ${th.btnPrimary}`}
                 >
-                  <Plus className="h-3.5 w-3.5" /> Tambah HPP
+                  <Plus className="h-3.5 w-3.5" /> Tambah Manual
                 </button>
               </div>
             </div>
@@ -6292,7 +6476,7 @@ export default function App() {
             {showAddHpp && (
               <form
                 onSubmit={handleAddHppSubmit}
-                className={`mb-4 grid grid-cols-1 gap-2.5 rounded-xl border p-3.5 md:grid-cols-4 ${th.subCard}`}
+                className={`mb-4 grid grid-cols-1 gap-2.5 rounded-xl border p-3.5 md:grid-cols-5 ${th.subCard}`}
               >
                 <input
                   type="text"
@@ -6310,9 +6494,16 @@ export default function App() {
                 />
                 <input
                   type="number"
+                  value={newHpp.storePrice}
+                  onChange={(e) => setNewHpp({ ...newHpp, storePrice: e.target.value })}
+                  placeholder="Harga Toko Fix (Rp)"
+                  className={`rounded-lg border px-3 py-2 font-mono text-xs outline-none ${th.input}`}
+                />
+                <input
+                  type="number"
                   value={newHpp.hpp}
                   onChange={(e) => setNewHpp({ ...newHpp, hpp: e.target.value })}
-                  placeholder="Modal HPP (Rp)"
+                  placeholder="Modal HPP Fix (Rp)"
                   className={`rounded-lg border px-3 py-2 font-mono text-xs outline-none ${th.input}`}
                 />
                 <button type="submit" className={`rounded-lg py-2 text-xs font-bold ${th.btnPrimary}`}>
@@ -6329,56 +6520,95 @@ export default function App() {
                     <th className="px-2.5 py-2.5">Channel</th>
                     <th className="px-2.5 py-2.5">Kategori &amp; Nama Barang</th>
                     <th className="px-2.5 py-2.5">Variasi</th>
-                    <th className="px-2.5 py-2.5 text-right">Modal HPP (Rp)</th>
+                    <th className="px-2.5 py-2.5 text-right">Harga Toko Fix (Rp)</th>
+                    <th className="px-2.5 py-2.5 text-right">Modal HPP Fix (Rp)</th>
+                    <th className="px-2.5 py-2.5 text-right">Est. Margin / pcs</th>
                     <th className="px-2.5 py-2.5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
                   {list.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className={`py-8 text-center ${th.muted}`}>
-                        Data HPP kosong untuk filter/channel ini.
+                      <td colSpan={8} className={`py-8 text-center ${th.muted}`}>
+                        Data Harga Toko &amp; HPP kosong untuk filter/channel ini.
                       </td>
                     </tr>
                   ) : (
-                    list.map((it, idx) => (
-                      <tr
-                        key={it.key}
-                        className={`border-b ${th.trHover} ${
-                          it.hpp === 0 ? (darkMode ? 'bg-amber-950/20' : 'bg-amber-50/60') : ''
-                        }`}
-                      >
-                        <td className={`px-2.5 py-2 text-center font-mono font-semibold tabular-nums ${th.muted}`}>
-                          {idx + 1}
-                        </td>
-                        <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{currentChannel.short}</td>
-                        <td className="px-2.5 py-2.5">
-                          <ProductNameCell
-                            name={it.prod}
-                            categories={kwCats}
-                            onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                            darkMode={darkMode}
-                          />
-                        </td>
-                        <td className={`px-2.5 py-2 ${th.muted}`}>{it.vari}</td>
-                        <td className="px-2.5 py-2 text-right">
-                          <input
-                            type="number"
-                            value={it.hpp}
-                            onChange={(e) => handleUpdateHpp(it.prod, it.vari, e.target.value)}
-                            className={`w-28 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
-                          />
-                        </td>
-                        <td className="px-2.5 py-2 text-right">
-                          <button
-                            onClick={() => handleDeleteHpp(it.key)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/20"
-                          >
-                            <Trash2 className="h-3 w-3" /> Hapus
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    list.map((it, idx) => {
+                      const estAdmin = it.storePrice > 0 ? Math.round(it.storePrice * (data.totalPct / 100)) : 0;
+                      const estMargin = it.storePrice > 0 ? it.storePrice - estAdmin - packPerPcs - it.hpp : null;
+                      const estMarginPct = it.storePrice > 0 && estMargin !== null ? (estMargin / it.storePrice) * 100 : 0;
+                      return (
+                        <tr
+                          key={it.key}
+                          className={`border-b ${th.trHover} ${
+                            it.hpp === 0 ? (darkMode ? 'bg-amber-950/20' : 'bg-amber-50/70') : ''
+                          }`}
+                        >
+                          <td className={`px-2.5 py-2 text-center font-mono font-semibold tabular-nums ${th.muted}`}>
+                            {idx + 1}
+                          </td>
+                          <td className="px-2.5 py-2 font-semibold whitespace-nowrap">{currentChannel.short}</td>
+                          <td className="px-2.5 py-2.5">
+                            <ProductNameCell
+                              name={it.prod}
+                              categories={kwCats}
+                              onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                              darkMode={darkMode}
+                            />
+                          </td>
+                          <td className={`px-2.5 py-2 ${th.muted}`}>{it.vari}</td>
+                          <td className="px-2.5 py-2 text-right">
+                            <input
+                              type="number"
+                              value={it.storePrice}
+                              onChange={(e) => handleUpdateStorePrice(it.prod, it.vari, e.target.value)}
+                              className={`w-28 rounded-lg border px-2 py-1 text-right font-mono text-xs font-semibold tabular-nums outline-none ${th.input}`}
+                            />
+                          </td>
+                          <td className="px-2.5 py-2 text-right">
+                            <input
+                              type="number"
+                              value={it.hpp}
+                              onChange={(e) => handleUpdateHpp(it.prod, it.vari, e.target.value)}
+                              className={`w-28 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
+                            />
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-mono whitespace-nowrap tabular-nums">
+                            {estMargin === null ? (
+                              <span className={th.muted}>-</span>
+                            ) : (
+                              <div>
+                                <div
+                                  className={`font-bold ${
+                                    estMargin < 0
+                                      ? darkMode
+                                        ? 'text-rose-400'
+                                        : 'text-rose-700'
+                                      : darkMode
+                                      ? 'text-emerald-400'
+                                      : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {formatRpSigned(estMargin)}
+                                </div>
+                                <div className={`text-[10px] ${th.muted}`}>
+                                  {estMarginPct.toFixed(1)}% (Adm {data.totalPct.toFixed(1)}%)
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2 text-right">
+                            <button
+                              onClick={() => handleDeleteHpp(it.key)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400 dark:hover:bg-rose-500/20"
+                            >
+                              <Trash2 className="h-3 w-3" /> Hapus
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
