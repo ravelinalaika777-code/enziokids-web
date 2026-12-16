@@ -928,7 +928,11 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
   const packingMode = ch.packingMode || 'per_qty';
 
   let qtyTotal = 0;
+  let origPriceTotal = 0;
   let rev = 0;
+  let platformSubsidyTotal = 0;
+  let storeRevenueTotal = 0;
+  let orderSellerVoucherTotal = 0;
   let admin = 0;
   let pack = 0;
   let hpp = 0;
@@ -956,6 +960,11 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       }
       const qty = Math.max(1, Number(o.qty) || 1);
       const r = Number(o.rev) || 0;
+      const origPrice = Number(o.origPrice) > 0 ? Number(o.origPrice) : r;
+      const platformSubsidy = Number(o.platformSubsidy) || 0;
+      const platformSubsidyAdditive = Number(o.platformSubsidyAdditive) || 0;
+      const storeRevenue = Number(o.storeRevenue) > 0 ? Number(o.storeRevenue) : r + platformSubsidyAdditive;
+      const sellerVoucher = Number(o.sellerVoucher) || 0;
       const unitPrice = Number(o.unitPrice) > 0 ? Number(o.unitPrice) : Math.round(r / qty);
 
       const cleanOid = String(o.orderId || '').trim();
@@ -975,14 +984,16 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       if (pmLow.includes('cod') || pmLow.includes('bayar di tempat')) codPcs += qty;
       else nonCodPcs += qty;
 
+      const taxableBase = Math.max(0, storeRevenue - sellerVoucher);
       const adm =
-        Math.round(r * (totalPct / 100)) +
+        Math.round(taxableBase * (totalPct / 100)) +
         (isFirstItemInOrder ? extraFlatOrder : 0) +
         extraFlatQty * qty;
       const pk = packingMode === 'per_order' ? (isFirstItemInOrder ? packFee : 0) : packFee * qty;
+      const payout = storeRevenue - sellerVoucher - adm - pk;
       const unitHpp = lookupChannelHpp(db, channelId, o.prod, o.vari, o);
       const totalHpp = unitHpp * qty;
-      const m = r - adm - pk - totalHpp;
+      const m = payout - totalHpp;
 
       if (unitHpp === 0) zeroCount++;
       if (m < 0) {
@@ -991,7 +1002,11 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       }
 
       qtyTotal += qty;
+      origPriceTotal += origPrice;
       rev += r;
+      platformSubsidyTotal += platformSubsidy;
+      storeRevenueTotal += storeRevenue;
+      orderSellerVoucherTotal += sellerVoucher;
       admin += adm;
       pack += pk;
       hpp += totalHpp;
@@ -1003,10 +1018,15 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
         fileId: f.id,
         reportDate: f.reportDate,
         qty,
+        origPrice,
         unitPrice,
         rev: r,
+        platformSubsidy,
+        storeRevenue,
+        sellerVoucher,
         admin: adm,
         pack: pk,
+        payout,
         unitHpp,
         totalHpp,
         profit: m
@@ -1027,16 +1047,17 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
   });
 
   const adsTotal = adsOnlyTotal + voucherOnlyTotal + giveawayOnlyTotal;
+  const totalSellerVoucher = orderSellerVoucherTotal + voucherOnlyTotal;
   const profit = grossProductProfit - adsTotal;
-  const roas = adsTotal > 0 ? rev / adsTotal : 0;
-  const acos = rev > 0 ? (adsTotal / rev) * 100 : 0;
+  const roas = adsTotal > 0 ? storeRevenueTotal / adsTotal : 0;
+  const acos = storeRevenueTotal > 0 ? (adsTotal / storeRevenueTotal) * 100 : 0;
   const uniqueOrderCount = seenOrders.size;
   const needShipOrders = seenNeedShipOrders.size;
   const shippedOrders = seenShippedOrders.size;
   const totalRawRows = rows.length + cancels.length;
   const cancelRate = totalRawRows > 0 ? (cancels.length / totalRawRows) * 100 : 0;
-  const netPayout = rev - admin - pack - voucherOnlyTotal;
-  const marginPct = rev > 0 ? (profit / rev) * 100 : 0;
+  const netPayout = storeRevenueTotal - totalSellerVoucher - admin - pack;
+  const marginPct = storeRevenueTotal > 0 ? (profit / storeRevenueTotal) * 100 : 0;
 
   return {
     ch,
@@ -1052,7 +1073,12 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
     cancels,
     cancelRate,
     qtyTotal,
+    origPriceTotal,
     rev,
+    platformSubsidyTotal,
+    storeRevenueTotal,
+    orderSellerVoucherTotal,
+    totalSellerVoucher,
     admin,
     pack,
     packingMode,
@@ -1084,18 +1110,28 @@ const aggregateProducts = (rows) => {
         prod: r.prod,
         vari: r.vari,
         qty: 0,
+        origPrice: 0,
         rev: 0,
+        platformSubsidy: 0,
+        storeRevenue: 0,
+        sellerVoucher: 0,
         admin: 0,
         pack: 0,
+        payout: 0,
         unitHpp: r.unitHpp,
         totalHpp: 0,
         profit: 0
       };
     }
     map[key].qty += r.qty;
+    map[key].origPrice += r.origPrice || r.rev;
     map[key].rev += r.rev;
+    map[key].platformSubsidy += r.platformSubsidy || 0;
+    map[key].storeRevenue += r.storeRevenue || r.rev;
+    map[key].sellerVoucher += r.sellerVoucher || 0;
     map[key].admin += r.admin;
     map[key].pack += r.pack;
+    map[key].payout += r.payout != null ? r.payout : r.rev - r.admin - r.pack;
     map[key].totalHpp += r.totalHpp;
     map[key].profit += r.profit;
   });
@@ -1103,7 +1139,7 @@ const aggregateProducts = (rows) => {
     .map((x) => ({
       ...x,
       avgPrice: x.qty > 0 ? Math.round(x.rev / x.qty) : 0,
-      marginPct: x.rev > 0 ? (x.profit / x.rev) * 100 : 0
+      marginPct: x.storeRevenue > 0 ? (x.profit / x.storeRevenue) * 100 : 0
     }))
     .sort((a, b) => b.qty - a.qty || b.rev - a.rev);
 };
@@ -1125,6 +1161,9 @@ const computeSelectedFilesForChannel = (db, channelId) => {
 
   let qtyTotal = 0;
   let rev = 0;
+  let platformSubsidy = 0;
+  let storeRevenue = 0;
+  let orderSellerVoucher = 0;
   let admin = 0;
   let pack = 0;
   let hpp = 0;
@@ -1139,6 +1178,9 @@ const computeSelectedFilesForChannel = (db, channelId) => {
   usedFiles.forEach((f) => {
     let fQty = 0;
     let fRev = 0;
+    let fSub = 0;
+    let fStoreRev = 0;
+    let fOrdVch = 0;
     let fAdm = 0;
     let fPack = 0;
     let fHpp = 0;
@@ -1149,24 +1191,33 @@ const computeSelectedFilesForChannel = (db, channelId) => {
       if (classifyShippingStatus(o.status || 'aktif') === 'cancelled') return;
       const qty = Math.max(1, Number(o.qty) || 1);
       const r = Number(o.rev) || 0;
+      const pSub = Number(o.platformSubsidy) || 0;
+      const pSubAdd = Number(o.platformSubsidyAdditive) || 0;
+      const sRev = Number(o.storeRevenue) > 0 ? Number(o.storeRevenue) : r + pSubAdd;
+      const sVch = Number(o.sellerVoucher) || 0;
+
       const cleanOid = String(o.orderId || '').trim();
       const orderKey = cleanOid && cleanOid !== '-' ? `oid::${cleanOid}` : `${f.id}::row_${idx}`;
       const isFirst = !seenOrders.has(orderKey);
       if (isFirst) seenOrders.add(orderKey);
       if (!fOrders.has(orderKey)) fOrders.add(orderKey);
 
+      const taxableBase = Math.max(0, sRev - sVch);
       const adm =
-        Math.round(r * (totalPct / 100)) +
+        Math.round(taxableBase * (totalPct / 100)) +
         (isFirst ? extraFlatOrder : 0) +
         extraFlatQty * qty;
       const pk = packingMode === 'per_order' ? (isFirst ? packFee : 0) : packFee * qty;
       const unitHpp = lookupChannelHpp(db, channelId, o.prod, o.vari, o);
       const totalHpp = unitHpp * qty;
-      const m = r - adm - pk - totalHpp;
+      const m = sRev - sVch - adm - pk - totalHpp;
       if (unitHpp === 0) zeroCount++;
 
       qtyTotal += qty;
       rev += r;
+      platformSubsidy += pSub;
+      storeRevenue += sRev;
+      orderSellerVoucher += sVch;
       admin += adm;
       pack += pk;
       hpp += totalHpp;
@@ -1174,6 +1225,9 @@ const computeSelectedFilesForChannel = (db, channelId) => {
 
       fQty += qty;
       fRev += r;
+      fSub += pSub;
+      fStoreRev += sRev;
+      fOrdVch += sVch;
       fAdm += adm;
       fPack += pk;
       fHpp += totalHpp;
@@ -1203,12 +1257,15 @@ const computeSelectedFilesForChannel = (db, channelId) => {
       orders: fOrders.size,
       qty: fQty,
       rev: fRev,
+      platformSubsidy: fSub,
+      storeRevenue: fStoreRev,
+      sellerVoucher: fOrdVch + fVoucher,
       admin: fAdm,
       pack: fPack,
       adsOnly: fAds,
-      voucherOnly: fVoucher,
+      voucherOnly: fVoucher + fOrdVch,
       ads: fMktTotal,
-      payout: fRev - fAdm - fPack - fVoucher,
+      payout: fStoreRev - fOrdVch - fAdm - fPack - fVoucher,
       hpp: fHpp,
       profit: fGrossProfit - fMktTotal
     });
@@ -1236,12 +1293,15 @@ const computeSelectedFilesForChannel = (db, channelId) => {
     uniqueOrderCount: seenOrders.size,
     qtyTotal,
     rev,
+    platformSubsidy,
+    storeRevenue,
+    orderSellerVoucher,
     admin,
     pack,
     adsOnly,
-    voucherOnly,
+    voucherOnly: voucherOnly + orderSellerVoucher,
     ads: adsTotal,
-    payout: rev - admin - pack - voucherOnly,
+    payout: storeRevenue - orderSellerVoucher - admin - pack - voucherOnly,
     hpp,
     profit,
     zeroCount,
@@ -3021,12 +3081,22 @@ export default function App() {
       return;
     }
 
-    const parsed = [];
-    const seenOrderPromo = new Set();
-    let autoVoucherSum = 0;
+    const rawParsed = [];
+    const orderRevTotals = {};
+    const orderFirstMeta = {};
     const newHppEntries = { ...(db.hppByChannel[activeChannel] || {}) };
+    let detectedDateIso = '';
 
-    rawRows.forEach((row) => {
+    const extractIsoDate = (val) => {
+      const s = String(val || '').trim();
+      const m = s.match(/(\d{4})[-/](\d{2})[-/](\d{2})/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      const m2 = s.match(/(\d{2})[-/](\d{2})[-/](\d{4})/);
+      if (m2) return `${m2[3]}-${m2[2]}-${m2[1]}`;
+      return '';
+    };
+
+    rawRows.forEach((row, rIdx) => {
       const orderId = String(row['No. Pesanan'] || row['Order ID'] || row['order_id'] || row['No Pesanan'] || '').trim();
       const prod = String(row['Nama Produk'] || row['Product Name'] || row['Nama Barang'] || row['product_name'] || '').trim();
       const vari = String(row['Nama Variasi'] || row['Variation'] || row['Variasi'] || row['variation'] || '-').trim() || '-';
@@ -3036,8 +3106,22 @@ export default function App() {
       const courier = String(row['Opsi Pengiriman'] || row['Shipping Option'] || row['Kurir'] || '').trim();
       const payMethod = String(row['Metode Pembayaran'] || row['Payment Method'] || '').trim();
       const cancelReason = String(row['Alasan Pembatalan'] || row['Cancel Reason'] || '').trim();
+      const trackingNo = String(row['No. Resi'] || row['Tracking ID'] || row['AWB'] || '').trim();
+      const skuRef = String(row['Nomor Referensi SKU'] || row['Seller SKU'] || row['SKU'] || '').trim();
+      const skuMaster = String(row['SKU Induk'] || row['Product ID'] || '').trim();
+      const buyerNote = String(row['Catatan dari Pembeli'] || row['Buyer Message'] || row['Catatan'] || '').trim();
+      const orderCreatedAt = String(row['Waktu Pesanan Dibuat'] || row['Created Time'] || row['Order Creation Time'] || '').trim();
+      if (!detectedDateIso && orderCreatedAt) {
+        detectedDateIso = extractIsoDate(orderCreatedAt);
+      }
+
       const qty = Math.max(1, parseNum(row['Jumlah'] || row['Quantity'] || row['Qty'] || 1));
 
+      // Original price before store discount (Harga Coret)
+      const origUnitRaw = parseShopeeMoney(row['Harga Awal'] || row['SKU Unit Original Price'] || 0);
+      const origSubtotalRaw = parseShopeeMoney(row['SKU Subtotal Before Discount'] || 0);
+
+      // Selling price after store discount (Harga Jual)
       const unitPriceRaw = parseShopeeMoney(
         row['Harga Setelah Diskon'] || row['Harga Awal'] || row['SKU Unit Original Price'] || row['Harga Satuan'] || 0
       );
@@ -3052,30 +3136,53 @@ export default function App() {
       if (rev === 0 && unitPriceRaw > 0) rev = unitPriceRaw * qty;
       if (rev === 0) rev = parseShopeeMoney(row['Total Pembayaran'] || row['Order Amount'] || 0);
       const unitPrice = unitPriceRaw > 0 ? unitPriceRaw : Math.round(rev / qty);
+      const origPrice = origSubtotalRaw > 0 ? origSubtotalRaw : origUnitRaw > 0 ? origUnitRaw * qty : rev;
+
       if (!prod && !orderId) return;
 
+      // Item-level platform subsidy (reimbursed by platform on top of discounted SKU subtotal)
+      const diskonShopeeItem = parseShopeeMoney(row['Diskon Dari Shopee'] || 0);
+      const tiktokPlatformItem = parseShopeeMoney(row['SKU Platform Discount'] || 0);
+      const itemAdditiveSubsidy = diskonShopeeItem + tiktokPlatformItem;
+
+      // Info-only store discounts already reflected inside Subtotal Pesanan (DO NOT double-deduct!)
+      const diskonTokoCoret = parseShopeeMoney(row['Diskon Dari Penjual'] || 0);
+      const paketDiskonPenjual = parseShopeeMoney(row['Paket Diskon (Diskon dari Penjual)'] || 0);
+
+      // Order-level vouchers (will be proportionally allocated across items in the same order)
+      const orderVoucherShopee = parseShopeeMoney(
+        row['Voucher Ditanggung Shopee'] || row['Platform Voucher'] || row['Platform Discount'] || 0
+      );
+      const orderPaketShopee = parseShopeeMoney(row['Paket Diskon (Diskon dari Shopee)'] || 0);
+      const orderVoucherPenjual =
+        parseShopeeMoney(row['Voucher Ditanggung Penjual'] || row['Seller Voucher'] || row['Seller Co-funded Voucher'] || 0) +
+        parseShopeeMoney(row['Cashback Koin'] || 0);
+      const buyerPaidOrder = parseShopeeMoney(row['Total Pembayaran'] || row['Order Amount'] || 0);
+
       const shipCat = classifyShippingStatus(status);
+      const oKey = orderId && orderId !== '-' ? orderId : `row_${rIdx}`;
       if (shipCat !== 'cancelled') {
-        const vKey = orderId && orderId !== '-' ? orderId : `row_${parsed.length}`;
-        if (!seenOrderPromo.has(vKey)) {
-          seenOrderPromo.add(vKey);
-          const sellerVoucher = parseShopeeMoney(
-            row['Voucher Ditanggung Penjual'] ||
-              row['Diskon Dari Penjual'] ||
-              row['Paket Diskon (Diskon dari Penjual)'] ||
-              row['SKU Seller Discount'] ||
-              row['Seller Voucher'] ||
-              0
-          );
-          if (sellerVoucher > 0) autoVoucherSum += sellerVoucher;
+        orderRevTotals[oKey] = (orderRevTotals[oKey] || 0) + rev;
+        if (!orderFirstMeta[oKey]) {
+          orderFirstMeta[oKey] = {
+            voucherShopee: orderVoucherShopee,
+            paketShopee: orderPaketShopee,
+            voucherPenjual: orderVoucherPenjual,
+            buyerPaid: buyerPaidOrder,
+            count: 0
+          };
         }
+        orderFirstMeta[oKey].count += 1;
+
         const key = `${prod}|||${vari}`;
         if (!newHppEntries[key]) {
           newHppEntries[key] = { prod, vari, hpp: lookupChannelHpp(db, activeChannel, prod, vari) };
         }
       }
 
-      parsed.push({
+      rawParsed.push({
+        oKey,
+        shipCat,
         orderId: orderId || '-',
         status,
         cancelReason,
@@ -3083,12 +3190,77 @@ export default function App() {
         city,
         courier,
         payMethod,
+        trackingNo,
+        skuRef,
+        skuMaster,
+        buyerNote,
+        orderCreatedAt,
         prod,
         vari,
         qty,
+        origPrice,
         unitPrice,
-        rev
+        rev,
+        itemAdditiveSubsidy,
+        diskonTokoCoret,
+        paketDiskonPenjual
       });
+    });
+
+    // Pass 2: Proportionally allocate order-level platform subsidy & seller voucher across items in each order
+    const orderAllocTrack = {};
+    let totalPlatformSubsidy = 0;
+    let totalSellerVoucher = 0;
+
+    const parsed = rawParsed.map((item) => {
+      let platformSubsidy = item.itemAdditiveSubsidy;
+      let platformSubsidyAdditive = item.itemAdditiveSubsidy;
+      let sellerVoucher = 0;
+      let buyerPaid = 0;
+
+      if (item.shipCat !== 'cancelled') {
+        const meta = orderFirstMeta[item.oKey] || { voucherShopee: 0, paketShopee: 0, voucherPenjual: 0, buyerPaid: 0, count: 1 };
+        const totRev = orderRevTotals[item.oKey] || item.rev || 1;
+        const tr = (orderAllocTrack[item.oKey] = orderAllocTrack[item.oKey] || {
+          seen: 0,
+          vShp: 0,
+          pShp: 0,
+          vPjl: 0,
+          bPaid: 0
+        });
+        tr.seen += 1;
+        const isLast = tr.seen >= meta.count;
+        const ratio = totRev > 0 ? item.rev / totRev : 1 / meta.count;
+
+        const allocVShp = isLast ? meta.voucherShopee - tr.vShp : Math.round(meta.voucherShopee * ratio);
+        const allocPShp = isLast ? meta.paketShopee - tr.pShp : Math.round(meta.paketShopee * ratio);
+        const allocVPjl = isLast ? meta.voucherPenjual - tr.vPjl : Math.round(meta.voucherPenjual * ratio);
+        const allocBPaid = isLast ? meta.buyerPaid - tr.bPaid : Math.round(meta.buyerPaid * ratio);
+
+        tr.vShp += allocVShp;
+        tr.pShp += allocPShp;
+        tr.vPjl += allocVPjl;
+        tr.bPaid += allocBPaid;
+
+        platformSubsidy += allocVShp + allocPShp;
+        platformSubsidyAdditive += allocPShp;
+        sellerVoucher = allocVPjl;
+        buyerPaid = allocBPaid;
+
+        totalPlatformSubsidy += platformSubsidy;
+        totalSellerVoucher += sellerVoucher;
+      }
+
+      const storeRevenue = item.rev + platformSubsidyAdditive;
+      const { oKey, shipCat, itemAdditiveSubsidy, ...clean } = item;
+      return {
+        ...clean,
+        platformSubsidy,
+        platformSubsidyAdditive,
+        storeRevenue,
+        sellerVoucher,
+        buyerPaid
+      };
     });
 
     if (parsed.length === 0) {
@@ -3098,20 +3270,9 @@ export default function App() {
 
     const newFileId = `f_${Date.now()}`;
     const label = uploadLabel.trim() || fileName;
-    const rDate = uploadDate || todayIso;
+    const rDate = uploadDate && uploadDate !== todayIso ? uploadDate : detectedDateIso || uploadDate || todayIso;
 
     setDb((prev) => {
-      const nextAds = [...(prev.adsByChannel[activeChannel] || [])];
-      if (autoVoucherSum > 0) {
-        nextAds.unshift({
-          id: `vch_${Date.now()}`,
-          category: 'voucher',
-          date: rDate,
-          fileId: newFileId,
-          campaign: `Voucher Penjual (${label})`,
-          amount: Math.round(autoVoucherSum)
-        });
-      }
       return {
         ...prev,
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: newHppEntries },
@@ -3121,8 +3282,7 @@ export default function App() {
             { id: newFileId, reportDate: rDate, label, uploadedAt: new Date().toISOString(), orders: parsed },
             ...(prev.filesByChannel[activeChannel] || [])
           ]
-        },
-        adsByChannel: { ...prev.adsByChannel, [activeChannel]: nextAds }
+        }
       };
     });
 
@@ -3131,9 +3291,10 @@ export default function App() {
     setUploadLabel('');
     setLaunchingSplash(false);
     setAppViewMode('dashboard');
-    showToast(
-      `${parsed.length} pesanan${autoVoucherSum > 0 ? ` + Voucher Rp ${rp(autoVoucherSum)}` : ''} masuk ke ${currentChannel.short}`
-    );
+    const extras = [];
+    if (totalPlatformSubsidy > 0) extras.push(`Subsidi Platform Rp ${rp(totalPlatformSubsidy)}`);
+    if (totalSellerVoucher > 0) extras.push(`Voucher Kita Rp ${rp(totalSellerVoucher)}`);
+    showToast(`${parsed.length} baris masuk ke ${currentChannel.short}${extras.length ? ` • ${extras.join(' • ')}` : ''}`);
   };
 
   const handleSpreadsheetUpload = async (file) => {
@@ -4014,7 +4175,7 @@ export default function App() {
                 </div>
                 <div className="mt-2 font-mono text-xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.netPayout)}</div>
                 <div className={`mt-1 text-[11px] font-medium ${th.muted}`}>
-                  Potongan Rp {rp(data.admin + data.pack + data.voucherOnlyTotal)}
+                  Potongan Rp {rp(data.admin + data.pack + (data.totalSellerVoucher || 0))}
                 </div>
               </div>
 
@@ -4043,7 +4204,7 @@ export default function App() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`text-xs font-semibold ${th.muted}`}>Keuntungan Bersih</span>
+                  <span className={`text-xs font-semibold ${th.muted}`}>Margin / Keuntungan Akhir</span>
                   <span
                     className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                       data.profit < 0
@@ -4062,7 +4223,82 @@ export default function App() {
                   {formatRpSigned(data.profit)}
                 </div>
                 <div className={`mt-1 text-[11px] font-medium ${th.muted}`}>
-                  {data.adsTotal > 0 ? `Dipotong iklan & voucher Rp ${rp(data.adsTotal)}` : 'Setelah admin, packing & HPP'}
+                  {data.totalSellerVoucher > 0 || data.adsOnlyTotal > 0
+                    ? `Voucher kita Rp ${rp(data.totalSellerVoucher || 0)}${data.adsOnlyTotal > 0 ? ` • Iklan Rp ${rp(data.adsOnlyTotal)}` : ''}`
+                    : 'Setelah voucher kita, admin, pack & HPP'}
+                </div>
+              </div>
+            </div>
+
+            {/* Alur Pendapatan & Subsidi Platform (Shopee / TikTok) */}
+            <div className={`rounded-2xl border p-4 ${th.card}`}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-extrabold">
+                  Alur Hitung Pendapatan &amp; Subsidi Voucher ({currentChannel.platform || 'Marketplace'})
+                </div>
+                <span className={`text-[11px] ${th.muted}`}>
+                  Harga Jual → Subsidi Platform → Pendapatan Toko − Voucher Kita − Admin &amp; Pack − HPP = Margin Akhir
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-7">
+                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
+                  <div className={`text-[10px] font-semibold ${th.muted}`}>1. Harga Jual</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">Rp {rp(data.rev)}</div>
+                  {(data.origPriceTotal || 0) > data.rev && (
+                    <div className={`text-[10px] line-through ${th.muted}`}>Asli Rp {rp(data.origPriceTotal)}</div>
+                  )}
+                </div>
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-sky-500/30 bg-sky-500/10' : 'border-sky-200 bg-sky-50'}`}>
+                  <div className="text-[10px] font-bold text-sky-400">2. Subsidi {currentChannel.platform || 'Platform'}</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold text-sky-400 tabular-nums">
+                    +Rp {rp(data.platformSubsidyTotal || 0)}
+                  </div>
+                  <div className={`text-[10px] ${th.muted}`}>Ditanggung platform</div>
+                </div>
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-indigo-500/30 bg-indigo-500/10' : 'border-indigo-200 bg-indigo-50'}`}>
+                  <div className="text-[10px] font-bold text-indigo-400">3. Pendapatan Toko</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold text-indigo-400 tabular-nums">
+                    Rp {rp(data.storeRevenueTotal || data.rev)}
+                  </div>
+                  <div className={`text-[10px] ${th.muted}`}>Sebelum potongan kita</div>
+                </div>
+                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-200 bg-amber-50'}`}>
+                  <div className="text-[10px] font-bold text-amber-400">4. Voucher Kita</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold text-amber-400 tabular-nums">
+                    -Rp {rp(data.totalSellerVoucher || 0)}
+                  </div>
+                  <div className={`text-[10px] ${th.muted}`}>Ditanggung penjual</div>
+                </div>
+                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
+                  <div className={`text-[10px] font-semibold ${th.muted}`}>5. Admin &amp; Pack</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">
+                    -Rp {rp(data.admin + data.pack)}
+                  </div>
+                  <div className={`text-[10px] ${th.muted}`}>Admin {data.totalPct.toFixed(1)}%</div>
+                </div>
+                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
+                  <div className={`text-[10px] font-semibold ${th.muted}`}>6. Modal HPP</div>
+                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">-Rp {rp(data.hpp)}</div>
+                  <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(data.netPayout)}</div>
+                </div>
+                <div
+                  className={`rounded-xl border p-2.5 ${
+                    data.profit < 0
+                      ? 'border-rose-500/40 bg-rose-500/10'
+                      : 'border-emerald-500/40 bg-emerald-500/10'
+                  }`}
+                >
+                  <div className={`text-[10px] font-bold ${data.profit < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    7. Margin Akhir
+                  </div>
+                  <div
+                    className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${
+                      data.profit < 0 ? 'text-rose-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {formatRpSigned(data.profit)}
+                  </div>
+                  <div className={`text-[10px] ${th.muted}`}>Net {data.marginPct.toFixed(1)}%</div>
                 </div>
               </div>
             </div>
@@ -5392,107 +5628,156 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className={`border-b ${th.thead}`}>
-                      <th className="px-2.5 py-2.5">Tanggal</th>
-                      <th className="px-2.5 py-2.5">Order ID</th>
-                      <th className="px-2.5 py-2.5 text-center">Status</th>
-                      <th className="px-2.5 py-2.5">Daerah &amp; Kurir</th>
-                      <th className="px-2.5 py-2.5">Produk &amp; Variasi</th>
-                      <th className="px-2.5 py-2.5 text-right">Qty</th>
-                      <th className="px-2.5 py-2.5 text-right">Total</th>
-                      <th className="px-2.5 py-2.5 text-right">Admin</th>
-                      <th className="px-2.5 py-2.5 text-right">Pack</th>
-                      <th className="px-2.5 py-2.5 text-right">Modal Satuan</th>
-                      <th className="px-2.5 py-2.5 text-right">Margin</th>
+                      <th className="px-2 py-2.5">Tanggal</th>
+                      <th className="px-2 py-2.5">Order ID &amp; Resi</th>
+                      <th className="px-2 py-2.5 text-center">Status</th>
+                      <th className="px-2 py-2.5">Daerah &amp; Kurir</th>
+                      <th className="px-2 py-2.5">Produk &amp; Variasi</th>
+                      <th className="px-2 py-2.5 text-right">Qty</th>
+                      <th className="px-2 py-2.5 text-right">Harga Jual</th>
+                      <th className="px-2 py-2.5 text-right text-sky-400">Subsidi Platform</th>
+                      <th className="px-2 py-2.5 text-right text-indigo-400">Pendapatan Toko</th>
+                      <th className="px-2 py-2.5 text-right text-amber-400">Voucher Kita</th>
+                      <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
+                      <th className="px-2 py-2.5 text-right">HPP Satuan</th>
+                      <th className="px-2 py-2.5 text-right text-emerald-400">Margin Akhir</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className={`py-8 text-center ${th.muted}`}>
+                        <td colSpan={13} className={`py-8 text-center ${th.muted}`}>
                           Tidak ada transaksi yang cocok dengan filter.
                         </td>
                       </tr>
                     ) : (
-                      filtered.map((r, idx) => (
-                        <tr
-                          key={`${r.orderId}-${idx}`}
-                          className={`border-b transition ${th.trHover} ${
-                            r.profit < 0
-                              ? darkMode
-                                ? 'bg-rose-950/20'
-                                : 'bg-rose-50/50'
-                              : r.unitHpp === 0
-                              ? darkMode
-                                ? 'bg-amber-950/20'
-                                : 'bg-amber-50/50'
-                              : ''
-                          }`}
-                        >
-                          <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">{r.reportDate}</td>
-                          <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">{r.orderId}</td>
-                          <td className="px-2.5 py-2.5 text-center">
-                            {String(r.status || '').length > 26 ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setStatusInfoPopup({ row: r, status: r.status });
-                                }}
-                                title="Klik untuk melihat informasi status lengkap"
-                                className={`inline-flex max-w-[180px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-bold transition hover:opacity-85 ${
-                                  r.shipCat === 'need_ship'
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                }`}
-                              >
-                                <span className="truncate">{getShortStatusLabel(r.status)}</span>
-                                <span className="rounded-full bg-current/15 px-1 text-[9px] font-extrabold">i</span>
-                              </button>
-                            ) : (
-                              <span
-                                className={`inline-flex min-w-[108px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-center text-[10.5px] font-bold ${
-                                  r.shipCat === 'need_ship'
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                }`}
-                              >
-                                {r.status}
-                              </span>
-                            )}
-                          </td>
-                          <td className={`px-2.5 py-2.5 text-[11px] ${th.muted}`}>
-                            {[r.city || r.province, r.courier].filter(Boolean).join(' • ') || '-'}
-                          </td>
-                          <td className="px-2.5 py-2.5">
-                            <ProductNameCell
-                              name={r.prod}
-                              vari={r.vari}
-                              categories={kwCats}
-                              onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                              darkMode={darkMode}
-                            />
-                          </td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{r.qty}</td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.rev)}</td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.admin)}</td>
-                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.pack)}</td>
-                          <td className="px-2.5 py-2.5 text-right">
-                            <input
-                              type="number"
-                              value={r.unitHpp}
-                              onChange={(e) => handleUpdateHpp(r.prod, r.vari, e.target.value)}
-                              className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
-                            />
-                          </td>
-                          <td
-                            className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums ${
-                              r.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                      filtered.map((r, idx) => {
+                        const sRev = r.storeRevenue || r.rev;
+                        const pSub = r.platformSubsidy || 0;
+                        const sVch = r.sellerVoucher || 0;
+                        const feeTotal = r.admin + r.pack;
+                        const orig = r.origPrice || r.rev;
+                        return (
+                          <tr
+                            key={`${r.orderId}-${idx}`}
+                            className={`border-b transition ${th.trHover} ${
+                              r.profit < 0
+                                ? darkMode
+                                  ? 'bg-rose-950/20'
+                                  : 'bg-rose-50/50'
+                                : r.unitHpp === 0
+                                ? darkMode
+                                  ? 'bg-amber-950/20'
+                                  : 'bg-amber-50/50'
+                                : ''
                             }`}
                           >
-                            {formatRpSigned(r.profit)}
-                          </td>
-                        </tr>
-                      ))
+                            <td className="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                              <div>{r.reportDate}</div>
+                              {r.orderCreatedAt && (
+                                <div className={`text-[10px] ${th.muted}`}>{String(r.orderCreatedAt).slice(11, 16)}</div>
+                              )}
+                            </td>
+                            <td className="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                              <div className="font-semibold">{r.orderId}</div>
+                              {r.trackingNo && <div className={`text-[10px] ${th.muted}`}>{r.trackingNo}</div>}
+                            </td>
+                            <td className="px-2 py-2.5 text-center">
+                              {String(r.status || '').length > 26 ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setStatusInfoPopup({ row: r, status: r.status });
+                                  }}
+                                  title="Klik untuk melihat informasi status lengkap"
+                                  className={`inline-flex max-w-[165px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-bold transition hover:opacity-85 ${
+                                    r.shipCat === 'need_ship'
+                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  <span className="truncate">{getShortStatusLabel(r.status)}</span>
+                                  <span className="rounded-full bg-current/15 px-1 text-[9px] font-extrabold">i</span>
+                                </button>
+                              ) : (
+                                <span
+                                  className={`inline-flex min-w-[100px] items-center justify-center whitespace-nowrap rounded-full px-2.5 py-1 text-center text-[10.5px] font-bold ${
+                                    r.shipCat === 'need_ship'
+                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  {r.status}
+                                </span>
+                              )}
+                            </td>
+                            <td className={`px-2 py-2.5 text-[11px] ${th.muted}`}>
+                              <div>{[r.city || r.province, r.courier].filter(Boolean).join(' • ') || '-'}</div>
+                              {r.buyerNote && (
+                                <div className="mt-0.5 text-[10px] text-amber-400" title={r.buyerNote}>
+                                  Catatan: {r.buyerNote}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-2 py-2.5">
+                              <ProductNameCell
+                                name={r.prod}
+                                vari={r.vari}
+                                categories={kwCats}
+                                onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                                darkMode={darkMode}
+                              />
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums">{r.qty}</td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="font-semibold">Rp {rp(r.rev)}</div>
+                              {orig > r.rev && <div className={`text-[10px] line-through ${th.muted}`}>Rp {rp(orig)}</div>}
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              {pSub > 0 ? (
+                                <span className="inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-bold text-sky-400">
+                                  +Rp {rp(pSub)}
+                                </span>
+                              ) : (
+                                <span className={th.muted}>-</span>
+                              )}
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="font-bold text-indigo-400">Rp {rp(sRev)}</div>
+                              <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(r.payout ?? sRev - sVch - feeTotal)}</div>
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              {sVch > 0 ? (
+                                <span className="font-semibold text-amber-400">-Rp {rp(sVch)}</span>
+                              ) : (
+                                <span className={th.muted}>-</span>
+                              )}
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div>-Rp {rp(feeTotal)}</div>
+                              <div className={`text-[10px] ${th.muted}`}>
+                                Adm {rp(r.admin)}{r.pack > 0 ? ` • Pck ${rp(r.pack)}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-2 py-2.5 text-right">
+                              <input
+                                type="number"
+                                value={r.unitHpp}
+                                onChange={(e) => handleUpdateHpp(r.prod, r.vari, e.target.value)}
+                                className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
+                              />
+                            </td>
+                            <td
+                              className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                r.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {formatRpSigned(r.profit)}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -5536,13 +5821,18 @@ export default function App() {
         const totals = filtered.reduce(
           (acc, p) => ({
             qty: acc.qty + p.qty,
+            origPrice: acc.origPrice + (p.origPrice || p.rev),
             rev: acc.rev + p.rev,
+            platformSubsidy: acc.platformSubsidy + (p.platformSubsidy || 0),
+            storeRevenue: acc.storeRevenue + (p.storeRevenue || p.rev),
+            sellerVoucher: acc.sellerVoucher + (p.sellerVoucher || 0),
             admin: acc.admin + p.admin,
             pack: acc.pack + p.pack,
+            payout: acc.payout + (p.payout != null ? p.payout : p.rev - p.admin - p.pack),
             hpp: acc.hpp + p.totalHpp,
             profit: acc.profit + p.profit
           }),
-          { qty: 0, rev: 0, admin: 0, pack: 0, hpp: 0, profit: 0 }
+          { qty: 0, origPrice: 0, rev: 0, platformSubsidy: 0, storeRevenue: 0, sellerVoucher: 0, admin: 0, pack: 0, payout: 0, hpp: 0, profit: 0 }
         );
 
         return (
@@ -5613,7 +5903,7 @@ export default function App() {
                     Produk &amp; Kategori — {currentChannel.name} ({filtered.length})
                   </h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Klik baris produk untuk lihat detail &amp; edit HPP, atau klik badge kategori untuk memfilter.
+                    Alur hitung: <strong>Harga Jual</strong> → <strong>Subsidi Platform</strong> → <strong>Pendapatan Toko</strong> − <strong>Voucher Kita</strong> − <strong>Admin &amp; Pack</strong> − <strong>HPP</strong> = <strong>Margin Akhir</strong>.
                   </p>
                 </div>
                 <div className="relative">
@@ -5651,61 +5941,113 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className={`border-b ${th.thead}`}>
-                      <th className="px-2.5 py-2.5">No</th>
-                      <th className="px-2.5 py-2.5">Kategori &amp; Nama Produk</th>
-                      <th className="px-2.5 py-2.5">Variasi</th>
-                      <th className="px-2.5 py-2.5 text-right">Qty</th>
-                      <th className="px-2.5 py-2.5 text-right">Avg Harga</th>
-                      <th className="px-2.5 py-2.5 text-right">Total Harga</th>
-                      <th className="px-2.5 py-2.5 text-right">Admin</th>
-                      <th className="px-2.5 py-2.5 text-right">Pack</th>
-                      <th className="px-2.5 py-2.5 text-right">HPP Satuan</th>
-                      <th className="px-2.5 py-2.5 text-right">Total HPP</th>
-                      <th className="px-2.5 py-2.5 text-right">Margin</th>
+                      <th className="px-2 py-2.5">No</th>
+                      <th className="px-2 py-2.5">Kategori &amp; Nama Produk</th>
+                      <th className="px-2 py-2.5">Variasi</th>
+                      <th className="px-2 py-2.5 text-right">Qty</th>
+                      <th className="px-2 py-2.5 text-right">Harga Jual</th>
+                      <th className="px-2 py-2.5 text-right text-sky-400">Subsidi Platform</th>
+                      <th className="px-2 py-2.5 text-right text-indigo-400">Pendapatan Toko</th>
+                      <th className="px-2 py-2.5 text-right text-amber-400">Voucher Kita</th>
+                      <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
+                      <th className="px-2 py-2.5 text-right">HPP</th>
+                      <th className="px-2 py-2.5 text-right text-emerald-400">Margin Akhir</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((p, i) => (
-                      <tr
-                        key={`${p.prod}-${p.vari}`}
-                        onClick={() => setSelectedProductModal(p)}
-                        className={`cursor-pointer border-b transition ${th.trHover}`}
-                      >
-                        <td className="px-2.5 py-2.5 font-mono">{i + 1}</td>
-                        <td className="px-2.5 py-2.5">
-                          <ProductNameCell
-                            name={p.prod}
-                            categories={kwCats}
-                            onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                            darkMode={darkMode}
-                          />
-                        </td>
-                        <td className={`px-2.5 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(p.qty)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.avgPrice)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.rev)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.admin)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.pack)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.unitHpp)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.totalHpp)}</td>
-                        <td className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums ${p.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                          {formatRpSigned(p.profit)}
-                        </td>
-                      </tr>
-                    ))}
+                    {filtered.map((p, i) => {
+                      const sRev = p.storeRevenue || p.rev;
+                      const pSub = p.platformSubsidy || 0;
+                      const sVch = p.sellerVoucher || 0;
+                      const feeTotal = p.admin + p.pack;
+                      const orig = p.origPrice || p.rev;
+                      return (
+                        <tr
+                          key={`${p.prod}-${p.vari}`}
+                          onClick={() => setSelectedProductModal(p)}
+                          className={`cursor-pointer border-b transition ${th.trHover}`}
+                        >
+                          <td className="px-2 py-2.5 font-mono">{i + 1}</td>
+                          <td className="px-2 py-2.5">
+                            <ProductNameCell
+                              name={p.prod}
+                              categories={kwCats}
+                              onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                              darkMode={darkMode}
+                            />
+                          </td>
+                          <td className={`px-2 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums">{rp(p.qty)}</td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-semibold">Rp {rp(p.rev)}</div>
+                            {orig > p.rev ? (
+                              <div className={`text-[10px] line-through ${th.muted}`}>Asli Rp {rp(orig)}</div>
+                            ) : (
+                              <div className={`text-[10px] ${th.muted}`}>@Rp {rp(p.avgPrice)}</div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {pSub > 0 ? (
+                              <span className="inline-flex rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-400">
+                                +Rp {rp(pSub)}
+                              </span>
+                            ) : (
+                              <span className={th.muted}>-</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-bold text-indigo-400">Rp {rp(sRev)}</div>
+                            <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(p.payout ?? sRev - sVch - feeTotal)}</div>
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            {sVch > 0 ? (
+                              <span className="font-semibold text-amber-400">-Rp {rp(sVch)}</span>
+                            ) : (
+                              <span className={th.muted}>-</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div>-Rp {rp(feeTotal)}</div>
+                            <div className={`text-[10px] ${th.muted}`}>
+                              Adm {rp(p.admin)}{p.pack > 0 ? ` • Pck ${rp(p.pack)}` : ''}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div>-Rp {rp(p.totalHpp)}</div>
+                            <div className={`text-[10px] ${th.muted}`}>@Rp {rp(p.unitHpp)}</div>
+                          </td>
+                          <td className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${p.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            <div>{formatRpSigned(p.profit)}</div>
+                            <div className="text-[10px] opacity-80">{p.marginPct.toFixed(1)}%</div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   {filtered.length > 0 && (
                     <tfoot>
                       <tr className={`font-bold ${th.subCard}`}>
-                        <td colSpan={3} className="px-2.5 py-2.5">TOTAL PRODUK</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
-                        <td className="px-2.5 py-2.5 text-right">-</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.rev)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.admin)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.pack)}</td>
-                        <td className="px-2.5 py-2.5 text-right">-</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.hpp)}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{formatRpSigned(totals.profit)}</td>
+                        <td colSpan={3} className="px-2 py-2.5">TOTAL PRODUK</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">Rp {rp(totals.rev)}</td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-sky-400">
+                          {totals.platformSubsidy > 0 ? `+Rp ${rp(totals.platformSubsidy)}` : '-'}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-indigo-400">
+                          Rp {rp(totals.storeRevenue)}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-amber-400">
+                          {totals.sellerVoucher > 0 ? `-Rp ${rp(totals.sellerVoucher)}` : '-'}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          -Rp {rp(totals.admin + totals.pack)}
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          -Rp {rp(totals.hpp)}
+                        </td>
+                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${totals.profit < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                          {formatRpSigned(totals.profit)}
+                        </td>
                       </tr>
                     </tfoot>
                   )}
