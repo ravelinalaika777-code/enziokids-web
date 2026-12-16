@@ -928,11 +928,7 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
   const packingMode = ch.packingMode || 'per_qty';
 
   let qtyTotal = 0;
-  let origPriceTotal = 0;
   let rev = 0;
-  let platformSubsidyTotal = 0;
-  let storeRevenueTotal = 0;
-  let orderSellerVoucherTotal = 0;
   let admin = 0;
   let pack = 0;
   let hpp = 0;
@@ -960,11 +956,6 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       }
       const qty = Math.max(1, Number(o.qty) || 1);
       const r = Number(o.rev) || 0;
-      const origPrice = Number(o.origPrice) > 0 ? Number(o.origPrice) : r;
-      const platformSubsidy = Number(o.platformSubsidy) || 0;
-      const platformSubsidyAdditive = Number(o.platformSubsidyAdditive) || 0;
-      const storeRevenue = Number(o.storeRevenue) > 0 ? Number(o.storeRevenue) : r + platformSubsidyAdditive;
-      const sellerVoucher = Number(o.sellerVoucher) || 0;
       const unitPrice = Number(o.unitPrice) > 0 ? Number(o.unitPrice) : Math.round(r / qty);
 
       const cleanOid = String(o.orderId || '').trim();
@@ -984,16 +975,14 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       if (pmLow.includes('cod') || pmLow.includes('bayar di tempat')) codPcs += qty;
       else nonCodPcs += qty;
 
-      const taxableBase = Math.max(0, storeRevenue - sellerVoucher);
       const adm =
-        Math.round(taxableBase * (totalPct / 100)) +
+        Math.round(r * (totalPct / 100)) +
         (isFirstItemInOrder ? extraFlatOrder : 0) +
         extraFlatQty * qty;
       const pk = packingMode === 'per_order' ? (isFirstItemInOrder ? packFee : 0) : packFee * qty;
-      const payout = storeRevenue - sellerVoucher - adm - pk;
       const unitHpp = lookupChannelHpp(db, channelId, o.prod, o.vari, o);
       const totalHpp = unitHpp * qty;
-      const m = payout - totalHpp;
+      const m = r - adm - pk - totalHpp;
 
       if (unitHpp === 0) zeroCount++;
       if (m < 0) {
@@ -1002,11 +991,7 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
       }
 
       qtyTotal += qty;
-      origPriceTotal += origPrice;
       rev += r;
-      platformSubsidyTotal += platformSubsidy;
-      storeRevenueTotal += storeRevenue;
-      orderSellerVoucherTotal += sellerVoucher;
       admin += adm;
       pack += pk;
       hpp += totalHpp;
@@ -1018,15 +1003,10 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
         fileId: f.id,
         reportDate: f.reportDate,
         qty,
-        origPrice,
         unitPrice,
         rev: r,
-        platformSubsidy,
-        storeRevenue,
-        sellerVoucher,
         admin: adm,
         pack: pk,
-        payout,
         unitHpp,
         totalHpp,
         profit: m
@@ -1047,17 +1027,16 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
   });
 
   const adsTotal = adsOnlyTotal + voucherOnlyTotal + giveawayOnlyTotal;
-  const totalSellerVoucher = orderSellerVoucherTotal + voucherOnlyTotal;
   const profit = grossProductProfit - adsTotal;
-  const roas = adsTotal > 0 ? storeRevenueTotal / adsTotal : 0;
-  const acos = storeRevenueTotal > 0 ? (adsTotal / storeRevenueTotal) * 100 : 0;
+  const roas = adsTotal > 0 ? rev / adsTotal : 0;
+  const acos = rev > 0 ? (adsTotal / rev) * 100 : 0;
   const uniqueOrderCount = seenOrders.size;
   const needShipOrders = seenNeedShipOrders.size;
   const shippedOrders = seenShippedOrders.size;
   const totalRawRows = rows.length + cancels.length;
   const cancelRate = totalRawRows > 0 ? (cancels.length / totalRawRows) * 100 : 0;
-  const netPayout = storeRevenueTotal - totalSellerVoucher - admin - pack;
-  const marginPct = storeRevenueTotal > 0 ? (profit / storeRevenueTotal) * 100 : 0;
+  const netPayout = rev - admin - pack - voucherOnlyTotal;
+  const marginPct = rev > 0 ? (profit / rev) * 100 : 0;
 
   return {
     ch,
@@ -1073,12 +1052,7 @@ const computeChannel = (db, channelId, fileFilterId = '__all__', dateRange = nul
     cancels,
     cancelRate,
     qtyTotal,
-    origPriceTotal,
     rev,
-    platformSubsidyTotal,
-    storeRevenueTotal,
-    orderSellerVoucherTotal,
-    totalSellerVoucher,
     admin,
     pack,
     packingMode,
@@ -1110,28 +1084,18 @@ const aggregateProducts = (rows) => {
         prod: r.prod,
         vari: r.vari,
         qty: 0,
-        origPrice: 0,
         rev: 0,
-        platformSubsidy: 0,
-        storeRevenue: 0,
-        sellerVoucher: 0,
         admin: 0,
         pack: 0,
-        payout: 0,
         unitHpp: r.unitHpp,
         totalHpp: 0,
         profit: 0
       };
     }
     map[key].qty += r.qty;
-    map[key].origPrice += r.origPrice || r.rev;
     map[key].rev += r.rev;
-    map[key].platformSubsidy += r.platformSubsidy || 0;
-    map[key].storeRevenue += r.storeRevenue || r.rev;
-    map[key].sellerVoucher += r.sellerVoucher || 0;
     map[key].admin += r.admin;
     map[key].pack += r.pack;
-    map[key].payout += r.payout != null ? r.payout : r.rev - r.admin - r.pack;
     map[key].totalHpp += r.totalHpp;
     map[key].profit += r.profit;
   });
@@ -1139,7 +1103,7 @@ const aggregateProducts = (rows) => {
     .map((x) => ({
       ...x,
       avgPrice: x.qty > 0 ? Math.round(x.rev / x.qty) : 0,
-      marginPct: x.storeRevenue > 0 ? (x.profit / x.storeRevenue) * 100 : 0
+      marginPct: x.rev > 0 ? (x.profit / x.rev) * 100 : 0
     }))
     .sort((a, b) => b.qty - a.qty || b.rev - a.rev);
 };
@@ -1161,9 +1125,6 @@ const computeSelectedFilesForChannel = (db, channelId) => {
 
   let qtyTotal = 0;
   let rev = 0;
-  let platformSubsidy = 0;
-  let storeRevenue = 0;
-  let orderSellerVoucher = 0;
   let admin = 0;
   let pack = 0;
   let hpp = 0;
@@ -1178,9 +1139,6 @@ const computeSelectedFilesForChannel = (db, channelId) => {
   usedFiles.forEach((f) => {
     let fQty = 0;
     let fRev = 0;
-    let fSub = 0;
-    let fStoreRev = 0;
-    let fOrdVch = 0;
     let fAdm = 0;
     let fPack = 0;
     let fHpp = 0;
@@ -1191,33 +1149,24 @@ const computeSelectedFilesForChannel = (db, channelId) => {
       if (classifyShippingStatus(o.status || 'aktif') === 'cancelled') return;
       const qty = Math.max(1, Number(o.qty) || 1);
       const r = Number(o.rev) || 0;
-      const pSub = Number(o.platformSubsidy) || 0;
-      const pSubAdd = Number(o.platformSubsidyAdditive) || 0;
-      const sRev = Number(o.storeRevenue) > 0 ? Number(o.storeRevenue) : r + pSubAdd;
-      const sVch = Number(o.sellerVoucher) || 0;
-
       const cleanOid = String(o.orderId || '').trim();
       const orderKey = cleanOid && cleanOid !== '-' ? `oid::${cleanOid}` : `${f.id}::row_${idx}`;
       const isFirst = !seenOrders.has(orderKey);
       if (isFirst) seenOrders.add(orderKey);
       if (!fOrders.has(orderKey)) fOrders.add(orderKey);
 
-      const taxableBase = Math.max(0, sRev - sVch);
       const adm =
-        Math.round(taxableBase * (totalPct / 100)) +
+        Math.round(r * (totalPct / 100)) +
         (isFirst ? extraFlatOrder : 0) +
         extraFlatQty * qty;
       const pk = packingMode === 'per_order' ? (isFirst ? packFee : 0) : packFee * qty;
       const unitHpp = lookupChannelHpp(db, channelId, o.prod, o.vari, o);
       const totalHpp = unitHpp * qty;
-      const m = sRev - sVch - adm - pk - totalHpp;
+      const m = r - adm - pk - totalHpp;
       if (unitHpp === 0) zeroCount++;
 
       qtyTotal += qty;
       rev += r;
-      platformSubsidy += pSub;
-      storeRevenue += sRev;
-      orderSellerVoucher += sVch;
       admin += adm;
       pack += pk;
       hpp += totalHpp;
@@ -1225,9 +1174,6 @@ const computeSelectedFilesForChannel = (db, channelId) => {
 
       fQty += qty;
       fRev += r;
-      fSub += pSub;
-      fStoreRev += sRev;
-      fOrdVch += sVch;
       fAdm += adm;
       fPack += pk;
       fHpp += totalHpp;
@@ -1257,15 +1203,12 @@ const computeSelectedFilesForChannel = (db, channelId) => {
       orders: fOrders.size,
       qty: fQty,
       rev: fRev,
-      platformSubsidy: fSub,
-      storeRevenue: fStoreRev,
-      sellerVoucher: fOrdVch + fVoucher,
       admin: fAdm,
       pack: fPack,
       adsOnly: fAds,
-      voucherOnly: fVoucher + fOrdVch,
+      voucherOnly: fVoucher,
       ads: fMktTotal,
-      payout: fStoreRev - fOrdVch - fAdm - fPack - fVoucher,
+      payout: fRev - fAdm - fPack - fVoucher,
       hpp: fHpp,
       profit: fGrossProfit - fMktTotal
     });
@@ -1293,15 +1236,12 @@ const computeSelectedFilesForChannel = (db, channelId) => {
     uniqueOrderCount: seenOrders.size,
     qtyTotal,
     rev,
-    platformSubsidy,
-    storeRevenue,
-    orderSellerVoucher,
     admin,
     pack,
     adsOnly,
-    voucherOnly: voucherOnly + orderSellerVoucher,
+    voucherOnly,
     ads: adsTotal,
-    payout: storeRevenue - orderSellerVoucher - admin - pack - voucherOnly,
+    payout: rev - admin - pack - voucherOnly,
     hpp,
     profit,
     zeroCount,
@@ -2015,10 +1955,10 @@ const CustomChartTooltip = ({ active, payload, label, darkMode }) => {
   const title = payload[0]?.payload?.fullLabel || label || payload[0]?.name;
   return (
     <div
-      className={`max-w-[280px] rounded-xl border px-3 py-2.5 text-xs shadow-lg ${
+      className={`max-w-[280px] rounded-xl border px-3 py-2.5 text-xs ${
         darkMode
-          ? 'border-slate-700 bg-slate-900 text-slate-100'
-          : 'border-slate-300 bg-white text-slate-900'
+          ? 'border-slate-700/80 bg-slate-900/95 text-slate-100 shadow-xl backdrop-blur-md'
+          : 'border-slate-300 bg-white text-slate-900 shadow-lg'
       }`}
     >
       {title && <div className="mb-1.5 font-bold leading-snug">{title}</div>}
@@ -2042,10 +1982,10 @@ const RichAnalyticsTooltip = ({ active, payload, darkMode }) => {
   const item = payload[0]?.payload || {};
   return (
     <div
-      className={`rounded-xl border px-3 py-2.5 text-xs shadow-lg ${
+      className={`rounded-xl border px-3 py-2.5 text-xs ${
         darkMode
-          ? 'border-slate-700 bg-slate-900 text-slate-100'
-          : 'border-slate-300 bg-white text-slate-900'
+          ? 'border-slate-700/80 bg-slate-900/95 text-slate-100 shadow-xl backdrop-blur-md'
+          : 'border-slate-300 bg-white text-slate-900 shadow-lg'
       }`}
     >
       <div className="mb-1.5 font-bold">{item.label || item.name}</div>
@@ -2219,7 +2159,14 @@ export default function App() {
   const [activeChannel, setActiveChannel] = useState(() => db.activeChannel || 'shopee_enzio');
   const [activePage, setActivePage] = useState('overview');
   const [selectedFileId, setSelectedFileId] = useState('__all__');
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    document.body.className = darkMode
+      ? 'bg-[#070B14] text-slate-100 antialiased'
+      : 'bg-[#F4F6F9] text-slate-900 antialiased';
+  }, [darkMode]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState(() =>
@@ -2420,13 +2367,6 @@ export default function App() {
   const csvInputRef = useRef(null);
   const restoreInputRef = useRef(null);
 
-  // Sync Tailwind dark class & body background with darkMode toggle
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    document.documentElement.classList.toggle('dark', darkMode);
-    document.body.className = darkMode ? 'bg-[#070B14] text-slate-100' : 'bg-[#F4F6F9] text-slate-900';
-  }, [darkMode]);
-
   const th = useMemo(
     () =>
       darkMode
@@ -2447,14 +2387,13 @@ export default function App() {
               'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20 hover:from-sky-400 hover:to-indigo-500'
           }
         : {
-            // Crisp Solid Light Mode UI (Zero Glass / Zero Blur / High Contrast)
             canvas: 'bg-[#F4F6F9] text-slate-900',
-            sidebar: 'border-slate-200 bg-white text-slate-900',
+            sidebar: 'border-slate-200 bg-white text-slate-900 shadow-xs',
             topbar: 'border-slate-200 bg-white text-slate-900 shadow-xs',
             card: 'border-slate-200 bg-white text-slate-900 shadow-sm',
             subCard: 'border-slate-200 bg-slate-50 text-slate-900',
             input:
-              'border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15',
+              'border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15',
             thead: 'border-slate-200 bg-slate-100 text-slate-700',
             trHover: 'border-slate-200 hover:bg-blue-50/70',
             muted: 'text-slate-600',
@@ -3089,70 +3028,24 @@ export default function App() {
       return;
     }
 
-    const rawParsed = [];
-    const orderRevTotals = {};
-    const orderFirstMeta = {};
+    const parsed = [];
+    const seenOrderPromo = new Set();
+    let autoVoucherSum = 0;
     const newHppEntries = { ...(db.hppByChannel[activeChannel] || {}) };
-    let detectedDateIso = '';
 
-    const extractIsoDate = (val) => {
-      const s = String(val || '').trim();
-      const m = s.match(/(\d{4})[-/](\d{2})[-/](\d{2})/);
-      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-      const m2 = s.match(/(\d{2})[-/](\d{2})[-/](\d{4})/);
-      if (m2) return `${m2[3]}-${m2[2]}-${m2[1]}`;
-      return '';
-    };
-
-    rawRows.forEach((row, rIdx) => {
+    rawRows.forEach((row) => {
       const orderId = String(row['No. Pesanan'] || row['Order ID'] || row['order_id'] || row['No Pesanan'] || '').trim();
       const prod = String(row['Nama Produk'] || row['Product Name'] || row['Nama Barang'] || row['product_name'] || '').trim();
-
-      // Skip TikTok Shop export row-2 description/guide row (e.g. "Platform unique order ID.")
-      if (
-        orderId.toLowerCase().includes('platform unique order id') ||
-        prod.toLowerCase() === 'platform product name.' ||
-        String(row['Order Status'] || '').toLowerCase() === 'current order status.'
-      ) {
-        return;
-      }
-
+      if (orderId.toLowerCase().includes('platform unique order id') || prod.toLowerCase() === 'platform product name.') return;
       const vari = String(row['Nama Variasi'] || row['Variation'] || row['Variasi'] || row['variation'] || '-').trim() || '-';
-      const rawStatus = String(row['Status Pesanan'] || row['Order Status'] || row['Order Substatus'] || 'Aktif').trim();
-      const cancelReturnType = String(row['Cancelation/Return Type'] || row['Status Pembatalan/ Pengembalian'] || '').trim();
-      const returnedQty = parseNum(row['Sku Quantity of return'] || row['Returned quantity'] || 0);
-      const isReturnedItem =
-        returnedQty > 0 ||
-        cancelReturnType.toLowerCase().includes('return') ||
-        cancelReturnType.toLowerCase().includes('refund') ||
-        cancelReturnType.toLowerCase().includes('cancel');
-      const status = isReturnedItem && !rawStatus.toLowerCase().includes('batal') ? `Batal/Retur (${rawStatus})` : rawStatus;
-
+      const status = String(row['Status Pesanan'] || row['Order Status'] || row['Order Substatus'] || 'Aktif').trim();
       const province = String(row['Provinsi'] || row['Province'] || '').trim();
-      const city = String(row['Kota/Kabupaten'] || row['Regency and City'] || row['Kota'] || row['City'] || '').trim();
-      const courier = String(
-        row['Opsi Pengiriman'] || row['Shipping Provider Name'] || row['Delivery Option'] || row['Shipping Option'] || row['Kurir'] || ''
-      ).trim();
+      const city = String(row['Kota/Kabupaten'] || row['Kota'] || row['City'] || '').trim();
+      const courier = String(row['Opsi Pengiriman'] || row['Shipping Option'] || row['Kurir'] || '').trim();
       const payMethod = String(row['Metode Pembayaran'] || row['Payment Method'] || '').trim();
       const cancelReason = String(row['Alasan Pembatalan'] || row['Cancel Reason'] || '').trim();
-      const trackingNo = String(row['No. Resi'] || row['Tracking ID'] || row['AWB'] || '').trim();
-      const skuRef = String(row['Nomor Referensi SKU'] || row['Seller SKU'] || row['SKU'] || '').trim();
-      const skuMaster = String(row['SKU Induk'] || row['SKU ID'] || row['Product ID'] || '').trim();
-      const buyerNote = String(row['Catatan dari Pembeli'] || row['Buyer Message'] || row['Catatan'] || '').trim();
-      const creatorHandle = String(row['Creator Handle'] || '').trim();
-      const orderChannel = String(row['Order Channel'] || '').trim();
-      const orderCreatedAt = String(row['Waktu Pesanan Dibuat'] || row['Created Time'] || row['Order Creation Time'] || '').trim();
-      if (!detectedDateIso && orderCreatedAt) {
-        detectedDateIso = extractIsoDate(orderCreatedAt);
-      }
-
       const qty = Math.max(1, parseNum(row['Jumlah'] || row['Quantity'] || row['Qty'] || 1));
 
-      // Original price before store discount (Harga Coret)
-      const origUnitRaw = parseShopeeMoney(row['Harga Awal'] || row['SKU Unit Original Price'] || 0);
-      const origSubtotalRaw = parseShopeeMoney(row['SKU Subtotal Before Discount'] || 0);
-
-      // Selling price after store discount (Harga Jual)
       const unitPriceRaw = parseShopeeMoney(
         row['Harga Setelah Diskon'] || row['Harga Awal'] || row['SKU Unit Original Price'] || row['Harga Satuan'] || 0
       );
@@ -3167,53 +3060,30 @@ export default function App() {
       if (rev === 0 && unitPriceRaw > 0) rev = unitPriceRaw * qty;
       if (rev === 0) rev = parseShopeeMoney(row['Total Pembayaran'] || row['Order Amount'] || 0);
       const unitPrice = unitPriceRaw > 0 ? unitPriceRaw : Math.round(rev / qty);
-      const origPrice = origSubtotalRaw > 0 ? origSubtotalRaw : origUnitRaw > 0 ? origUnitRaw * qty : rev;
-
       if (!prod && !orderId) return;
 
-      // Item-level platform subsidy (reimbursed by platform on top of discounted SKU subtotal)
-      const diskonShopeeItem = parseShopeeMoney(row['Diskon Dari Shopee'] || 0);
-      const tiktokPlatformItem = parseShopeeMoney(row['SKU Platform Discount'] || 0);
-      const itemAdditiveSubsidy = diskonShopeeItem + tiktokPlatformItem;
-
-      // Info-only store discounts already reflected inside Subtotal Pesanan (DO NOT double-deduct!)
-      const diskonTokoCoret = parseShopeeMoney(row['Diskon Dari Penjual'] || row['SKU Seller Discount'] || 0);
-      const paketDiskonPenjual = parseShopeeMoney(row['Paket Diskon (Diskon dari Penjual)'] || 0);
-
-      // Order-level vouchers (will be proportionally allocated across items in the same order)
-      const orderVoucherShopee = parseShopeeMoney(
-        row['Voucher Ditanggung Shopee'] || row['Platform Voucher'] || row['Platform Discount'] || 0
-      );
-      const orderPaketShopee = parseShopeeMoney(row['Paket Diskon (Diskon dari Shopee)'] || 0);
-      const orderVoucherPenjual =
-        parseShopeeMoney(row['Voucher Ditanggung Penjual'] || row['Seller Voucher'] || row['Seller Co-funded Voucher'] || 0) +
-        parseShopeeMoney(row['Cashback Koin'] || 0);
-      const buyerPaidOrder = parseShopeeMoney(row['Total Pembayaran'] || row['Order Amount'] || 0);
-
       const shipCat = classifyShippingStatus(status);
-      const oKey = orderId && orderId !== '-' ? orderId : `row_${rIdx}`;
       if (shipCat !== 'cancelled') {
-        orderRevTotals[oKey] = (orderRevTotals[oKey] || 0) + rev;
-        if (!orderFirstMeta[oKey]) {
-          orderFirstMeta[oKey] = {
-            voucherShopee: orderVoucherShopee,
-            paketShopee: orderPaketShopee,
-            voucherPenjual: orderVoucherPenjual,
-            buyerPaid: buyerPaidOrder,
-            count: 0
-          };
+        const vKey = orderId && orderId !== '-' ? orderId : `row_${parsed.length}`;
+        if (!seenOrderPromo.has(vKey)) {
+          seenOrderPromo.add(vKey);
+          const sellerVoucher = parseShopeeMoney(
+            row['Voucher Ditanggung Penjual'] ||
+              row['Diskon Dari Penjual'] ||
+              row['Paket Diskon (Diskon dari Penjual)'] ||
+              row['SKU Seller Discount'] ||
+              row['Seller Voucher'] ||
+              0
+          );
+          if (sellerVoucher > 0) autoVoucherSum += sellerVoucher;
         }
-        orderFirstMeta[oKey].count += 1;
-
         const key = `${prod}|||${vari}`;
         if (!newHppEntries[key]) {
           newHppEntries[key] = { prod, vari, hpp: lookupChannelHpp(db, activeChannel, prod, vari) };
         }
       }
 
-      rawParsed.push({
-        oKey,
-        shipCat,
+      parsed.push({
         orderId: orderId || '-',
         status,
         cancelReason,
@@ -3221,79 +3091,12 @@ export default function App() {
         city,
         courier,
         payMethod,
-        trackingNo,
-        skuRef,
-        skuMaster,
-        buyerNote,
-        creatorHandle,
-        orderChannel,
-        orderCreatedAt,
         prod,
         vari,
         qty,
-        origPrice,
         unitPrice,
-        rev,
-        itemAdditiveSubsidy,
-        diskonTokoCoret,
-        paketDiskonPenjual
+        rev
       });
-    });
-
-    // Pass 2: Proportionally allocate order-level platform subsidy & seller voucher across items in each order
-    const orderAllocTrack = {};
-    let totalPlatformSubsidy = 0;
-    let totalSellerVoucher = 0;
-
-    const parsed = rawParsed.map((item) => {
-      let platformSubsidy = item.itemAdditiveSubsidy;
-      let platformSubsidyAdditive = item.itemAdditiveSubsidy;
-      let sellerVoucher = 0;
-      let buyerPaid = 0;
-
-      if (item.shipCat !== 'cancelled') {
-        const meta = orderFirstMeta[item.oKey] || { voucherShopee: 0, paketShopee: 0, voucherPenjual: 0, buyerPaid: 0, count: 1 };
-        const totRev = orderRevTotals[item.oKey] || item.rev || 1;
-        const tr = (orderAllocTrack[item.oKey] = orderAllocTrack[item.oKey] || {
-          seen: 0,
-          vShp: 0,
-          pShp: 0,
-          vPjl: 0,
-          bPaid: 0
-        });
-        tr.seen += 1;
-        const isLast = tr.seen >= meta.count;
-        const ratio = totRev > 0 ? item.rev / totRev : 1 / meta.count;
-
-        const allocVShp = isLast ? meta.voucherShopee - tr.vShp : Math.round(meta.voucherShopee * ratio);
-        const allocPShp = isLast ? meta.paketShopee - tr.pShp : Math.round(meta.paketShopee * ratio);
-        const allocVPjl = isLast ? meta.voucherPenjual - tr.vPjl : Math.round(meta.voucherPenjual * ratio);
-        const allocBPaid = isLast ? meta.buyerPaid - tr.bPaid : Math.round(meta.buyerPaid * ratio);
-
-        tr.vShp += allocVShp;
-        tr.pShp += allocPShp;
-        tr.vPjl += allocVPjl;
-        tr.bPaid += allocBPaid;
-
-        platformSubsidy += allocVShp + allocPShp;
-        platformSubsidyAdditive += allocPShp;
-        sellerVoucher = allocVPjl;
-        buyerPaid = allocBPaid;
-
-        totalPlatformSubsidy += platformSubsidy;
-        totalSellerVoucher += sellerVoucher;
-      }
-
-      const storeRevenue = item.rev + platformSubsidyAdditive;
-      const { oKey, shipCat, itemAdditiveSubsidy, ...clean } = item;
-      return {
-        ...clean,
-        platformSubsidy,
-        platformSubsidyAdditive,
-        storeRevenue,
-        sellerVoucher,
-        buyerPaid
-      };
     });
 
     if (parsed.length === 0) {
@@ -3303,9 +3106,20 @@ export default function App() {
 
     const newFileId = `f_${Date.now()}`;
     const label = uploadLabel.trim() || fileName;
-    const rDate = uploadDate && uploadDate !== todayIso ? uploadDate : detectedDateIso || uploadDate || todayIso;
+    const rDate = uploadDate || todayIso;
 
     setDb((prev) => {
+      const nextAds = [...(prev.adsByChannel[activeChannel] || [])];
+      if (autoVoucherSum > 0) {
+        nextAds.unshift({
+          id: `vch_${Date.now()}`,
+          category: 'voucher',
+          date: rDate,
+          fileId: newFileId,
+          campaign: `Voucher Penjual (${label})`,
+          amount: Math.round(autoVoucherSum)
+        });
+      }
       return {
         ...prev,
         hppByChannel: { ...prev.hppByChannel, [activeChannel]: newHppEntries },
@@ -3315,7 +3129,8 @@ export default function App() {
             { id: newFileId, reportDate: rDate, label, uploadedAt: new Date().toISOString(), orders: parsed },
             ...(prev.filesByChannel[activeChannel] || [])
           ]
-        }
+        },
+        adsByChannel: { ...prev.adsByChannel, [activeChannel]: nextAds }
       };
     });
 
@@ -3324,10 +3139,9 @@ export default function App() {
     setUploadLabel('');
     setLaunchingSplash(false);
     setAppViewMode('dashboard');
-    const extras = [];
-    if (totalPlatformSubsidy > 0) extras.push(`Subsidi Platform Rp ${rp(totalPlatformSubsidy)}`);
-    if (totalSellerVoucher > 0) extras.push(`Voucher Kita Rp ${rp(totalSellerVoucher)}`);
-    showToast(`${parsed.length} baris masuk ke ${currentChannel.short}${extras.length ? ` • ${extras.join(' • ')}` : ''}`);
+    showToast(
+      `${parsed.length} pesanan${autoVoucherSum > 0 ? ` + Voucher Rp ${rp(autoVoucherSum)}` : ''} masuk ke ${currentChannel.short}`
+    );
   };
 
   const handleSpreadsheetUpload = async (file) => {
@@ -4123,17 +3937,17 @@ export default function App() {
   };
 
   const navItems = [
-    { id: 'overview', label: 'Beranda', icon: LayoutDashboard },
-    { id: 'analysis', label: 'Analisa Profit', icon: TrendingUp },
-    { id: 'orders', label: 'Daftar Pesanan', icon: ShoppingBag, badge: data.uniqueOrderCount, badgeTone: 'rose' },
-    { id: 'products', label: 'Produk & Kategori', icon: Package },
-    { id: 'ads', label: 'Iklan & Promo', icon: Megaphone, badge: channelAdsList.length, badgeTone: 'amber' },
-    { id: 'hpp', label: 'Modal HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate' },
-    { id: 'pricing', label: 'Kalkulator Harga', icon: Calculator },
-    { id: 'files', label: 'File Laporan', icon: FolderKanban, badge: channelFiles.length, badgeTone: 'slate' },
-    { id: 'recap', label: 'Rekap Semua Toko', icon: BarChart3 },
-    { id: 'tarif', label: 'Tarif Admin', icon: SlidersHorizontal },
-    { id: 'settings', label: 'Pengaturan', icon: Settings }
+    { id: 'overview', label: 'Beranda', icon: LayoutDashboard, group: 'RINGKASAN' },
+    { id: 'analysis', label: 'Analisa Profit', icon: TrendingUp, group: 'RINGKASAN' },
+    { id: 'recap', label: 'Rekap Semua Toko', icon: BarChart3, group: 'RINGKASAN' },
+    { id: 'files', label: 'File Laporan', icon: FolderKanban, badge: channelFiles.length, badgeTone: 'slate', group: '1. OPERASIONAL HARIAN' },
+    { id: 'orders', label: 'Daftar Pesanan', icon: ShoppingBag, badge: data.uniqueOrderCount, badgeTone: 'rose', group: '1. OPERASIONAL HARIAN' },
+    { id: 'products', label: 'Produk & Kategori', icon: Package, group: '1. OPERASIONAL HARIAN' },
+    { id: 'hpp', label: 'Modal HPP', icon: Tag, badge: Object.keys(channelHppMap).length, badgeTone: 'slate', group: '2. MODAL & BIAYA' },
+    { id: 'ads', label: 'Iklan & Promo', icon: Megaphone, badge: channelAdsList.length, badgeTone: 'amber', group: '2. MODAL & BIAYA' },
+    { id: 'tarif', label: 'Tarif Admin', icon: SlidersHorizontal, group: '2. MODAL & BIAYA' },
+    { id: 'pricing', label: 'Kalkulator Harga', icon: Calculator, group: '2. MODAL & BIAYA' },
+    { id: 'settings', label: 'Pengaturan', icon: Settings, group: '3. SISTEM' }
   ];
 
   // =========================================================
@@ -4144,10 +3958,150 @@ export default function App() {
       case 'overview':
         return (
           <div className="space-y-5">
+            {/* Alur Kerja Cepat (4 Langkah Jelas) */}
+            <div className={`rounded-2xl border p-4 ${th.card}`}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold tracking-tight">Alur Kerja Cepat — {currentChannel.name}</h2>
+                  <p className={`text-[11px] ${th.muted}`}>
+                    Ikuti 4 langkah berurutan agar data omzet, HPP, iklan, dan margin bersih selalu akurat.
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                    data.zeroCount > 0
+                      ? darkMode
+                        ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
+                        : 'border-amber-300 bg-amber-50 text-amber-800'
+                      : darkMode
+                      ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  {data.zeroCount > 0 ? (
+                    <>
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {rp(data.zeroCount)} baris butuh HPP
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Data siap dianalisa
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => csvInputRef.current?.click()}
+                  className={`group flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+                    darkMode
+                      ? 'border-slate-800 bg-slate-900/70 hover:border-blue-500/50'
+                      : 'border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/60'
+                  }`}
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-extrabold text-white">
+                    1
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                      <span>Upload Laporan</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-blue-600 transition group-hover:translate-x-0.5" />
+                    </div>
+                    <p className={`mt-0.5 text-[11px] ${th.muted}`}>
+                      {channelFiles.length > 0 ? `${channelFiles.length} file terupload • + Tambah` : 'Import Excel / CSV toko'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterHppZero(data.zeroCount > 0);
+                    setActivePage('hpp');
+                  }}
+                  className={`group flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+                    data.zeroCount > 0
+                      ? darkMode
+                        ? 'border-amber-500/40 bg-amber-950/30 hover:border-amber-400'
+                        : 'border-amber-300 bg-amber-50 hover:border-amber-400'
+                      : darkMode
+                      ? 'border-slate-800 bg-slate-900/70 hover:border-emerald-500/50'
+                      : 'border-slate-200 bg-slate-50 hover:border-emerald-400 hover:bg-emerald-50/50'
+                  }`}
+                >
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white ${
+                      data.zeroCount > 0 ? 'bg-amber-600' : 'bg-emerald-600'
+                    }`}
+                  >
+                    2
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                      <span>Lengkapi Modal HPP</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5" />
+                    </div>
+                    <p className={`mt-0.5 text-[11px] font-medium ${data.zeroCount > 0 ? (darkMode ? 'text-amber-300' : 'text-amber-800') : (darkMode ? 'text-emerald-400' : 'text-emerald-700')}`}>
+                      {data.zeroCount > 0 ? `${rp(data.zeroCount)} HPP masih kosong` : 'Semua HPP lengkap ✓'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActivePage('ads')}
+                  className={`group flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+                    darkMode
+                      ? 'border-slate-800 bg-slate-900/70 hover:border-indigo-500/50'
+                      : 'border-slate-200 bg-slate-50 hover:border-indigo-400 hover:bg-indigo-50/50'
+                  }`}
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-xs font-extrabold text-white">
+                    3
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                      <span>Catat Iklan &amp; Promo</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5" />
+                    </div>
+                    <p className={`mt-0.5 text-[11px] ${th.muted}`}>
+                      {data.adsTotal > 0 ? `Tercatat Rp ${rp(data.adsTotal)}` : 'Input biaya iklan / voucher'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActivePage('analysis')}
+                  className={`group flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+                    darkMode
+                      ? 'border-slate-800 bg-slate-900/70 hover:border-emerald-500/50'
+                      : 'border-slate-200 bg-slate-50 hover:border-emerald-400 hover:bg-emerald-50/50'
+                  }`}
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-xs font-extrabold text-white dark:bg-slate-700">
+                    4
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                      <span>Analisa Profit</span>
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5" />
+                    </div>
+                    <p className={`mt-0.5 text-[11px] ${th.muted}`}>
+                      Margin {data.marginPct.toFixed(1)}% • Cek produk &amp; rekap
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
+
             {data.rows.length === 0 && (
               <div className={`rounded-2xl border-2 border-dashed p-8 text-center ${darkMode ? 'border-slate-700 bg-slate-900/60' : 'border-slate-300 bg-white'}`}>
                 <div className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border ${th.subCard}`}>
-                  <FileSpreadsheet className="h-6 w-6 text-blue-500" />
+                  <FileSpreadsheet className="h-6 w-6 text-blue-600" />
                 </div>
                 <h2 className="text-base font-bold">Upload Laporan Excel / CSV {currentChannel.name}</h2>
                 <p className={`mx-auto mt-1 max-w-lg text-xs ${th.muted}`}>
@@ -4189,7 +4143,7 @@ export default function App() {
               <div className={`rounded-2xl border p-4 transition hover:-translate-y-0.5 ${th.card}`}>
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-semibold ${th.muted}`}>Omzet Kotor (Subtotal)</span>
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-blue-500/15 text-blue-400' : 'bg-blue-50 text-blue-600'}`}>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-blue-500/15 text-blue-400' : 'bg-blue-50 text-blue-700'}`}>
                     <DollarSign className="h-4 w-4" />
                   </span>
                 </div>
@@ -4202,25 +4156,25 @@ export default function App() {
               <div className={`rounded-2xl border p-4 transition hover:-translate-y-0.5 ${th.card}`}>
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-semibold ${th.muted}`}>Estimasi Dana Cair</span>
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-indigo-500/15 text-indigo-400' : 'bg-indigo-50 text-indigo-600'}`}>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-indigo-500/15 text-indigo-400' : 'bg-indigo-50 text-indigo-700'}`}>
                     <Wallet className="h-4 w-4" />
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.netPayout)}</div>
                 <div className={`mt-1 text-[11px] font-medium ${th.muted}`}>
-                  Potongan Rp {rp(data.admin + data.pack + (data.totalSellerVoucher || 0))}
+                  Potongan Rp {rp(data.admin + data.pack + data.voucherOnlyTotal)}
                 </div>
               </div>
 
               <div className={`rounded-2xl border p-4 transition hover:-translate-y-0.5 ${th.card}`}>
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-semibold ${th.muted}`}>Total Modal (HPP)</span>
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${darkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-700'}`}>
                     <Tag className="h-4 w-4" />
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.hpp)}</div>
-                <div className={`mt-1 text-[11px] font-medium ${data.zeroCount > 0 ? 'text-amber-500' : th.muted}`}>
+                <div className={`mt-1 text-[11px] font-medium ${data.zeroCount > 0 ? (darkMode ? 'text-amber-400' : 'text-amber-700') : th.muted}`}>
                   {rp(data.zeroCount)} baris HPP kosong
                 </div>
               </div>
@@ -4229,20 +4183,24 @@ export default function App() {
                 className={`rounded-2xl border p-4 transition hover:-translate-y-0.5 ${
                   data.profit < 0
                     ? darkMode
-                      ? 'border-rose-400/30 bg-rose-950/35 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(244,63,94,0.22)]'
+                      ? 'border-rose-400/30 bg-rose-950/35 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(244,63,94,0.22),inset_0_1px_0_rgba(255,255,255,0.06)]'
                       : 'border-rose-300 bg-rose-50 shadow-sm'
                     : darkMode
-                    ? 'border-emerald-400/25 bg-emerald-950/30 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(16,185,129,0.2)]'
+                    ? 'border-emerald-400/25 bg-emerald-950/30 backdrop-blur-xl shadow-[0_12px_30px_-8px_rgba(16,185,129,0.2),inset_0_1px_0_rgba(255,255,255,0.06)]'
                     : 'border-emerald-300 bg-emerald-50 shadow-sm'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`text-xs font-bold ${darkMode ? th.muted : 'text-slate-700'}`}>Margin / Keuntungan Akhir</span>
+                  <span className={`text-xs font-semibold ${th.muted}`}>Keuntungan Bersih</span>
                   <span
                     className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                       data.profit < 0
-                        ? darkMode ? 'bg-rose-500/15 text-rose-400' : 'bg-rose-200 text-rose-800'
-                        : darkMode ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-200 text-emerald-800'
+                        ? darkMode
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : 'bg-rose-100 text-rose-700'
+                        : darkMode
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-emerald-100 text-emerald-700'
                     }`}
                   >
                     {data.marginPct.toFixed(1)}%
@@ -4251,103 +4209,18 @@ export default function App() {
                 <div
                   className={`mt-2 font-mono text-xl font-extrabold tracking-tight tabular-nums ${
                     data.profit < 0
-                      ? darkMode ? 'text-rose-400' : 'text-rose-700'
-                      : darkMode ? 'text-emerald-400' : 'text-emerald-700'
+                      ? darkMode
+                        ? 'text-rose-400'
+                        : 'text-rose-700'
+                      : darkMode
+                      ? 'text-emerald-400'
+                      : 'text-emerald-700'
                   }`}
                 >
                   {formatRpSigned(data.profit)}
                 </div>
                 <div className={`mt-1 text-[11px] font-medium ${th.muted}`}>
-                  {data.totalSellerVoucher > 0 || data.adsOnlyTotal > 0
-                    ? `Voucher kita Rp ${rp(data.totalSellerVoucher || 0)}${data.adsOnlyTotal > 0 ? ` • Iklan Rp ${rp(data.adsOnlyTotal)}` : ''}`
-                    : 'Setelah voucher kita, admin, pack & HPP'}
-                </div>
-              </div>
-            </div>
-
-            {/* Alur Pendapatan & Subsidi Platform (Shopee / TikTok) */}
-            <div className={`rounded-2xl border p-4 ${th.card}`}>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold">
-                  Alur Hitung Pendapatan &amp; Subsidi Voucher ({currentChannel.platform || 'Marketplace'})
-                </div>
-                <span className={`text-[11px] font-medium ${th.muted}`}>
-                  Harga Jual → Subsidi Platform → Pendapatan Toko − Voucher Kita − Admin &amp; Pack − HPP = Margin Akhir
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-7">
-                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-bold ${th.muted}`}>1. Harga Jual</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">Rp {rp(data.rev)}</div>
-                  {(data.origPriceTotal || 0) > data.rev && (
-                    <div className={`text-[10px] line-through ${th.muted}`}>Asli Rp {rp(data.origPriceTotal)}</div>
-                  )}
-                </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-sky-500/30 bg-sky-500/10' : 'border-sky-300 bg-sky-50'}`}>
-                  <div className={`text-[10px] font-bold ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
-                    2. Subsidi {currentChannel.platform || 'Platform'}
-                  </div>
-                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
-                    +Rp {rp(data.platformSubsidyTotal || 0)}
-                  </div>
-                  <div className={`text-[10px] ${th.muted}`}>Ditanggung platform</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-indigo-500/30 bg-indigo-500/10' : 'border-indigo-300 bg-indigo-50'}`}>
-                  <div className={`text-[10px] font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
-                    3. Pendapatan Toko
-                  </div>
-                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
-                    Rp {rp(data.storeRevenueTotal || data.rev)}
-                  </div>
-                  <div className={`text-[10px] ${th.muted}`}>Sebelum potongan kita</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 ${darkMode ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-300 bg-amber-50'}`}>
-                  <div className={`text-[10px] font-bold ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
-                    4. Voucher Kita
-                  </div>
-                  <div className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
-                    -Rp {rp(data.totalSellerVoucher || 0)}
-                  </div>
-                  <div className={`text-[10px] ${th.muted}`}>Ditanggung penjual</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-bold ${th.muted}`}>5. Admin &amp; Pack</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">
-                    -Rp {rp(data.admin + data.pack)}
-                  </div>
-                  <div className={`text-[10px] ${th.muted}`}>Admin {data.totalPct.toFixed(1)}%</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 ${th.subCard}`}>
-                  <div className={`text-[10px] font-bold ${th.muted}`}>6. Modal HPP</div>
-                  <div className="mt-1 font-mono text-xs font-extrabold tabular-nums">-Rp {rp(data.hpp)}</div>
-                  <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(data.netPayout)}</div>
-                </div>
-                <div
-                  className={`rounded-xl border p-2.5 ${
-                    data.profit < 0
-                      ? darkMode ? 'border-rose-500/40 bg-rose-500/10' : 'border-rose-300 bg-rose-50'
-                      : darkMode ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-emerald-300 bg-emerald-50'
-                  }`}
-                >
-                  <div
-                    className={`text-[10px] font-bold ${
-                      data.profit < 0
-                        ? darkMode ? 'text-rose-400' : 'text-rose-800'
-                        : darkMode ? 'text-emerald-400' : 'text-emerald-800'
-                    }`}
-                  >
-                    7. Margin Akhir
-                  </div>
-                  <div
-                    className={`mt-1 font-mono text-xs font-extrabold tabular-nums ${
-                      data.profit < 0
-                        ? darkMode ? 'text-rose-400' : 'text-rose-700'
-                        : darkMode ? 'text-emerald-400' : 'text-emerald-700'
-                    }`}
-                  >
-                    {formatRpSigned(data.profit)}
-                  </div>
-                  <div className={`text-[10px] ${th.muted}`}>Net {data.marginPct.toFixed(1)}%</div>
+                  {data.adsTotal > 0 ? `Dipotong iklan & voucher Rp ${rp(data.adsTotal)}` : 'Setelah admin, packing & HPP'}
                 </div>
               </div>
             </div>
@@ -4448,6 +4321,7 @@ export default function App() {
                   : 'border-slate-200 bg-white shadow-sm'
               }`}
             >
+              {/* Soft Ambient Orbs (Dark Mode only) */}
               {darkMode && (
                 <>
                   <div className="pointer-events-none absolute -top-16 left-1/4 h-44 w-44 rounded-full bg-sky-500/15 blur-3xl" />
@@ -4468,18 +4342,18 @@ export default function App() {
                   </span>
                   <h2 className="mt-2.5 text-base font-extrabold tracking-tight">Sales &amp; Net Profit Report</h2>
                   <p className={`mt-0.5 text-xs ${th.muted}`}>Ringkasan omzet &amp; margin bersih {currentChannel.name}</p>
-                  <div className="mt-4 font-mono text-2xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.storeRevenueTotal || data.rev)}</div>
+                  <div className="mt-4 font-mono text-2xl font-extrabold tracking-tight tabular-nums">Rp {rp(data.rev)}</div>
                   <p className={`mt-1.5 text-xs font-semibold ${darkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
                     Cair: Rp {rp(data.netPayout)} • HPP: Rp {rp(data.hpp)}
                   </p>
                 </div>
                 <div className="mt-5 flex flex-wrap gap-4 text-xs font-medium">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
                     Total Sales
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
                     Net Profit
                   </span>
                 </div>
@@ -5678,177 +5552,107 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className={`border-b ${th.thead}`}>
-                      <th className="px-2 py-2.5">Tanggal</th>
-                      <th className="px-2 py-2.5">Order ID &amp; Resi</th>
-                      <th className="px-2 py-2.5 text-center">Status</th>
-                      <th className="px-2 py-2.5">Daerah &amp; Kurir</th>
-                      <th className="px-2 py-2.5">Produk &amp; Variasi</th>
-                      <th className="px-2 py-2.5 text-right">Qty</th>
-                      <th className="px-2 py-2.5 text-right">Harga Jual</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>Subsidi Platform</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>Pendapatan Toko</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>Voucher Kita</th>
-                      <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
-                      <th className="px-2 py-2.5 text-right">HPP Satuan</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>Margin Akhir</th>
+                      <th className="px-2.5 py-2.5">Tanggal</th>
+                      <th className="px-2.5 py-2.5">Order ID</th>
+                      <th className="px-2.5 py-2.5 text-center">Status</th>
+                      <th className="px-2.5 py-2.5">Daerah &amp; Kurir</th>
+                      <th className="px-2.5 py-2.5">Produk &amp; Variasi</th>
+                      <th className="px-2.5 py-2.5 text-right">Qty</th>
+                      <th className="px-2.5 py-2.5 text-right">Total</th>
+                      <th className="px-2.5 py-2.5 text-right">Admin</th>
+                      <th className="px-2.5 py-2.5 text-right">Pack</th>
+                      <th className="px-2.5 py-2.5 text-right">Modal Satuan</th>
+                      <th className="px-2.5 py-2.5 text-right">Margin</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
                       <tr>
-                        <td colSpan={13} className={`py-8 text-center ${th.muted}`}>
+                        <td colSpan={11} className={`py-8 text-center ${th.muted}`}>
                           Tidak ada transaksi yang cocok dengan filter.
                         </td>
                       </tr>
                     ) : (
-                      filtered.map((r, idx) => {
-                        const sRev = r.storeRevenue || r.rev;
-                        const pSub = r.platformSubsidy || 0;
-                        const sVch = r.sellerVoucher || 0;
-                        const feeTotal = r.admin + r.pack;
-                        const orig = r.origPrice || r.rev;
-                        return (
-                          <tr
-                            key={`${r.orderId}-${idx}`}
-                            className={`border-b transition ${th.trHover} ${
-                              r.profit < 0
-                                ? darkMode
-                                  ? 'bg-rose-950/20'
-                                  : 'bg-rose-50'
-                                : r.unitHpp === 0
-                                ? darkMode
-                                  ? 'bg-amber-950/20'
-                                  : 'bg-amber-50'
-                                : ''
+                      filtered.map((r, idx) => (
+                        <tr
+                          key={`${r.orderId}-${idx}`}
+                          className={`border-b transition ${th.trHover} ${
+                            r.profit < 0
+                              ? darkMode
+                                ? 'bg-rose-950/20'
+                                : 'bg-rose-50/50'
+                              : r.unitHpp === 0
+                              ? darkMode
+                                ? 'bg-amber-950/20'
+                                : 'bg-amber-50/50'
+                              : ''
+                          }`}
+                        >
+                          <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">{r.reportDate}</td>
+                          <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">{r.orderId}</td>
+                          <td className="px-2.5 py-2.5 text-center">
+                            {String(r.status || '').length > 26 ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setStatusInfoPopup({ row: r, status: r.status });
+                                }}
+                                title="Klik untuk melihat informasi status lengkap"
+                                className={`inline-flex max-w-[180px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-bold transition hover:opacity-85 ${
+                                  r.shipCat === 'need_ship'
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                }`}
+                              >
+                                <span className="truncate">{getShortStatusLabel(r.status)}</span>
+                                <span className="rounded-full bg-current/15 px-1 text-[9px] font-extrabold">i</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={`inline-flex min-w-[108px] items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-center text-[10.5px] font-bold ${
+                                  r.shipCat === 'need_ship'
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                }`}
+                              >
+                                {r.status}
+                              </span>
+                            )}
+                          </td>
+                          <td className={`px-2.5 py-2.5 text-[11px] ${th.muted}`}>
+                            {[r.city || r.province, r.courier].filter(Boolean).join(' • ') || '-'}
+                          </td>
+                          <td className="px-2.5 py-2.5">
+                            <ProductNameCell
+                              name={r.prod}
+                              vari={r.vari}
+                              categories={kwCats}
+                              onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                              darkMode={darkMode}
+                            />
+                          </td>
+                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{r.qty}</td>
+                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.rev)}</td>
+                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.admin)}</td>
+                          <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(r.pack)}</td>
+                          <td className="px-2.5 py-2.5 text-right">
+                            <input
+                              type="number"
+                              value={r.unitHpp}
+                              onChange={(e) => handleUpdateHpp(r.prod, r.vari, e.target.value)}
+                              className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
+                            />
+                          </td>
+                          <td
+                            className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums ${
+                              r.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'
                             }`}
                           >
-                            <td className="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
-                              <div>{r.reportDate}</div>
-                              {r.orderCreatedAt && (
-                                <div className={`text-[10px] ${th.muted}`}>{String(r.orderCreatedAt).slice(11, 16)}</div>
-                              )}
-                            </td>
-                            <td className="px-2 py-2.5 font-mono text-[11px] whitespace-nowrap">
-                              <div className="font-semibold">{r.orderId}</div>
-                              {r.trackingNo && <div className={`text-[10px] ${th.muted}`}>{r.trackingNo}</div>}
-                            </td>
-                            <td className="px-2 py-2.5 text-center">
-                              {String(r.status || '').length > 26 ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setStatusInfoPopup({ row: r, status: r.status });
-                                  }}
-                                  title="Klik untuk melihat informasi status lengkap"
-                                  className={`inline-flex max-w-[165px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10.5px] font-bold transition hover:opacity-85 ${
-                                    r.shipCat === 'need_ship'
-                                      ? darkMode
-                                        ? 'bg-amber-500/15 text-amber-400'
-                                        : 'border border-amber-300 bg-amber-100 text-amber-800'
-                                      : darkMode
-                                      ? 'bg-emerald-500/15 text-emerald-400'
-                                      : 'border border-emerald-300 bg-emerald-100 text-emerald-800'
-                                  }`}
-                                >
-                                  <span className="truncate">{getShortStatusLabel(r.status)}</span>
-                                  <span className="rounded-full bg-current/15 px-1 text-[9px] font-extrabold">i</span>
-                                </button>
-                              ) : (
-                                <span
-                                  className={`inline-flex min-w-[100px] items-center justify-center whitespace-nowrap rounded-full px-2.5 py-1 text-center text-[10.5px] font-bold ${
-                                    r.shipCat === 'need_ship'
-                                      ? darkMode
-                                        ? 'bg-amber-500/15 text-amber-400'
-                                        : 'border border-amber-300 bg-amber-100 text-amber-800'
-                                      : darkMode
-                                      ? 'bg-emerald-500/15 text-emerald-400'
-                                      : 'border border-emerald-300 bg-emerald-100 text-emerald-800'
-                                  }`}
-                                >
-                                  {r.status}
-                                </span>
-                              )}
-                            </td>
-                            <td className={`px-2 py-2.5 text-[11px] ${th.muted}`}>
-                              <div>{[r.city || r.province, r.courier].filter(Boolean).join(' • ') || '-'}</div>
-                              {r.creatorHandle && (
-                                <div className={`mt-0.5 text-[10px] font-semibold ${darkMode ? 'text-pink-400' : 'text-pink-700'}`}>
-                                  Kreator: @{r.creatorHandle}
-                                </div>
-                              )}
-                              {r.buyerNote && (
-                                <div className={`mt-0.5 text-[10px] font-medium ${darkMode ? 'text-amber-400' : 'text-amber-800'}`} title={r.buyerNote}>
-                                  Catatan: {r.buyerNote}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-2 py-2.5">
-                              <ProductNameCell
-                                name={r.prod}
-                                vari={r.vari}
-                                categories={kwCats}
-                                onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                                darkMode={darkMode}
-                              />
-                            </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums">{r.qty}</td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className="font-semibold">Rp {rp(r.rev)}</div>
-                              {orig > r.rev && <div className={`text-[10px] line-through ${th.muted}`}>Rp {rp(orig)}</div>}
-                            </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              {pSub > 0 ? (
-                                <span
-                                  className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                                    darkMode
-                                      ? 'bg-sky-500/15 text-sky-400'
-                                      : 'border border-sky-300 bg-sky-100 text-sky-800'
-                                  }`}
-                                >
-                                  +Rp {rp(pSub)}
-                                </span>
-                              ) : (
-                                <span className={th.muted}>-</span>
-                              )}
-                            </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className={`font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-700'}`}>Rp {rp(sRev)}</div>
-                              <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(r.payout ?? sRev - sVch - feeTotal)}</div>
-                            </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              {sVch > 0 ? (
-                                <span className={`font-bold ${darkMode ? 'text-amber-400' : 'text-amber-700'}`}>-Rp {rp(sVch)}</span>
-                              ) : (
-                                <span className={th.muted}>-</span>
-                              )}
-                            </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                              <div className="font-medium">-Rp {rp(feeTotal)}</div>
-                              <div className={`text-[10px] ${th.muted}`}>
-                                Adm {rp(r.admin)}{r.pack > 0 ? ` • Pck ${rp(r.pack)}` : ''}
-                              </div>
-                            </td>
-                            <td className="px-2 py-2.5 text-right">
-                              <input
-                                type="number"
-                                value={r.unitHpp}
-                                onChange={(e) => handleUpdateHpp(r.prod, r.vari, e.target.value)}
-                                className={`w-24 rounded-lg border px-2 py-1 text-right font-mono text-xs tabular-nums outline-none ${th.input}`}
-                              />
-                            </td>
-                            <td
-                              className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                                r.profit < 0
-                                  ? darkMode ? 'text-rose-400' : 'text-rose-700'
-                                  : darkMode ? 'text-emerald-400' : 'text-emerald-700'
-                              }`}
-                            >
-                              {formatRpSigned(r.profit)}
-                            </td>
-                          </tr>
-                        );
-                      })
+                            {formatRpSigned(r.profit)}
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
@@ -5892,18 +5696,13 @@ export default function App() {
         const totals = filtered.reduce(
           (acc, p) => ({
             qty: acc.qty + p.qty,
-            origPrice: acc.origPrice + (p.origPrice || p.rev),
             rev: acc.rev + p.rev,
-            platformSubsidy: acc.platformSubsidy + (p.platformSubsidy || 0),
-            storeRevenue: acc.storeRevenue + (p.storeRevenue || p.rev),
-            sellerVoucher: acc.sellerVoucher + (p.sellerVoucher || 0),
             admin: acc.admin + p.admin,
             pack: acc.pack + p.pack,
-            payout: acc.payout + (p.payout != null ? p.payout : p.rev - p.admin - p.pack),
             hpp: acc.hpp + p.totalHpp,
             profit: acc.profit + p.profit
           }),
-          { qty: 0, origPrice: 0, rev: 0, platformSubsidy: 0, storeRevenue: 0, sellerVoucher: 0, admin: 0, pack: 0, payout: 0, hpp: 0, profit: 0 }
+          { qty: 0, rev: 0, admin: 0, pack: 0, hpp: 0, profit: 0 }
         );
 
         return (
@@ -5974,7 +5773,7 @@ export default function App() {
                     Produk &amp; Kategori — {currentChannel.name} ({filtered.length})
                   </h2>
                   <p className={`text-xs ${th.muted}`}>
-                    Alur hitung: <strong>Harga Jual</strong> → <strong>Subsidi Platform</strong> → <strong>Pendapatan Toko</strong> − <strong>Voucher Kita</strong> − <strong>Admin &amp; Pack</strong> − <strong>HPP</strong> = <strong>Margin Akhir</strong>.
+                    Klik baris produk untuk lihat detail &amp; edit HPP, atau klik badge kategori untuk memfilter.
                   </p>
                 </div>
                 <div className="relative">
@@ -6012,131 +5811,61 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className={`border-b ${th.thead}`}>
-                      <th className="px-2 py-2.5">No</th>
-                      <th className="px-2 py-2.5">Kategori &amp; Nama Produk</th>
-                      <th className="px-2 py-2.5">Variasi</th>
-                      <th className="px-2 py-2.5 text-right">Qty</th>
-                      <th className="px-2 py-2.5 text-right">Harga Jual</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>Subsidi Platform</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>Pendapatan Toko</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>Voucher Kita</th>
-                      <th className="px-2 py-2.5 text-right">Admin &amp; Pack</th>
-                      <th className="px-2 py-2.5 text-right">HPP</th>
-                      <th className={`px-2 py-2.5 text-right ${darkMode ? 'text-emerald-400' : 'text-emerald-800'}`}>Margin Akhir</th>
+                      <th className="px-2.5 py-2.5">No</th>
+                      <th className="px-2.5 py-2.5">Kategori &amp; Nama Produk</th>
+                      <th className="px-2.5 py-2.5">Variasi</th>
+                      <th className="px-2.5 py-2.5 text-right">Qty</th>
+                      <th className="px-2.5 py-2.5 text-right">Avg Harga</th>
+                      <th className="px-2.5 py-2.5 text-right">Total Harga</th>
+                      <th className="px-2.5 py-2.5 text-right">Admin</th>
+                      <th className="px-2.5 py-2.5 text-right">Pack</th>
+                      <th className="px-2.5 py-2.5 text-right">HPP Satuan</th>
+                      <th className="px-2.5 py-2.5 text-right">Total HPP</th>
+                      <th className="px-2.5 py-2.5 text-right">Margin</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((p, i) => {
-                      const sRev = p.storeRevenue || p.rev;
-                      const pSub = p.platformSubsidy || 0;
-                      const sVch = p.sellerVoucher || 0;
-                      const feeTotal = p.admin + p.pack;
-                      const orig = p.origPrice || p.rev;
-                      return (
-                        <tr
-                          key={`${p.prod}-${p.vari}`}
-                          onClick={() => setSelectedProductModal(p)}
-                          className={`cursor-pointer border-b transition ${th.trHover}`}
-                        >
-                          <td className="px-2 py-2.5 font-mono">{i + 1}</td>
-                          <td className="px-2 py-2.5">
-                            <ProductNameCell
-                              name={p.prod}
-                              categories={kwCats}
-                              onCategoryClick={(cid) => setSelectedCategoryId(cid)}
-                              darkMode={darkMode}
-                            />
-                          </td>
-                          <td className={`px-2 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums">{rp(p.qty)}</td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className="font-semibold">Rp {rp(p.rev)}</div>
-                            {orig > p.rev ? (
-                              <div className={`text-[10px] line-through ${th.muted}`}>Asli Rp {rp(orig)}</div>
-                            ) : (
-                              <div className={`text-[10px] ${th.muted}`}>@Rp {rp(p.avgPrice)}</div>
-                            )}
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            {pSub > 0 ? (
-                              <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                  darkMode
-                                    ? 'bg-sky-500/15 text-sky-400'
-                                    : 'border border-sky-300 bg-sky-100 text-sky-800'
-                                }`}
-                              >
-                                +Rp {rp(pSub)}
-                              </span>
-                            ) : (
-                              <span className={th.muted}>-</span>
-                            )}
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className={`font-bold ${darkMode ? 'text-indigo-400' : 'text-indigo-700'}`}>Rp {rp(sRev)}</div>
-                            <div className={`text-[10px] ${th.muted}`}>Cair Rp {rp(p.payout ?? sRev - sVch - feeTotal)}</div>
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            {sVch > 0 ? (
-                              <span className={`font-bold ${darkMode ? 'text-amber-400' : 'text-amber-700'}`}>-Rp {rp(sVch)}</span>
-                            ) : (
-                              <span className={th.muted}>-</span>
-                            )}
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className="font-medium">-Rp {rp(feeTotal)}</div>
-                            <div className={`text-[10px] ${th.muted}`}>
-                              Adm {rp(p.admin)}{p.pack > 0 ? ` • Pck ${rp(p.pack)}` : ''}
-                            </div>
-                          </td>
-                          <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                            <div className="font-medium">-Rp {rp(p.totalHpp)}</div>
-                            <div className={`text-[10px] ${th.muted}`}>@Rp {rp(p.unitHpp)}</div>
-                          </td>
-                          <td
-                            className={`px-2 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                              p.profit < 0
-                                ? darkMode ? 'text-rose-400' : 'text-rose-700'
-                                : darkMode ? 'text-emerald-400' : 'text-emerald-700'
-                            }`}
-                          >
-                            <div>{formatRpSigned(p.profit)}</div>
-                            <div className="text-[10px] opacity-80">{p.marginPct.toFixed(1)}%</div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {filtered.map((p, i) => (
+                      <tr
+                        key={`${p.prod}-${p.vari}`}
+                        onClick={() => setSelectedProductModal(p)}
+                        className={`cursor-pointer border-b transition ${th.trHover}`}
+                      >
+                        <td className="px-2.5 py-2.5 font-mono">{i + 1}</td>
+                        <td className="px-2.5 py-2.5">
+                          <ProductNameCell
+                            name={p.prod}
+                            categories={kwCats}
+                            onCategoryClick={(cid) => setSelectedCategoryId(cid)}
+                            darkMode={darkMode}
+                          />
+                        </td>
+                        <td className={`px-2.5 py-2.5 whitespace-nowrap ${th.muted}`}>{p.vari}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(p.qty)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.avgPrice)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.rev)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.admin)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.pack)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.unitHpp)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(p.totalHpp)}</td>
+                        <td className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums ${p.profit < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          {formatRpSigned(p.profit)}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                   {filtered.length > 0 && (
                     <tfoot>
-                      <tr className={`border-t-2 font-bold ${darkMode ? 'border-slate-700 bg-slate-900/60' : 'border-slate-300 bg-slate-100 text-slate-900'}`}>
-                        <td colSpan={3} className="px-2 py-2.5">TOTAL PRODUK</td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">Rp {rp(totals.rev)}</td>
-                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-sky-400' : 'text-sky-800'}`}>
-                          {totals.platformSubsidy > 0 ? `+Rp ${rp(totals.platformSubsidy)}` : '-'}
-                        </td>
-                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-indigo-400' : 'text-indigo-800'}`}>
-                          Rp {rp(totals.storeRevenue)}
-                        </td>
-                        <td className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${darkMode ? 'text-amber-400' : 'text-amber-800'}`}>
-                          {totals.sellerVoucher > 0 ? `-Rp ${rp(totals.sellerVoucher)}` : '-'}
-                        </td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          -Rp {rp(totals.admin + totals.pack)}
-                        </td>
-                        <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          -Rp {rp(totals.hpp)}
-                        </td>
-                        <td
-                          className={`px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
-                            totals.profit < 0
-                              ? darkMode ? 'text-rose-400' : 'text-rose-700'
-                              : darkMode ? 'text-emerald-400' : 'text-emerald-700'
-                          }`}
-                        >
-                          {formatRpSigned(totals.profit)}
-                        </td>
+                      <tr className={`font-bold ${th.subCard}`}>
+                        <td colSpan={3} className="px-2.5 py-2.5">TOTAL PRODUK</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{rp(totals.qty)}</td>
+                        <td className="px-2.5 py-2.5 text-right">-</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.rev)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.admin)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.pack)}</td>
+                        <td className="px-2.5 py-2.5 text-right">-</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">Rp {rp(totals.hpp)}</td>
+                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{formatRpSigned(totals.profit)}</td>
                       </tr>
                     </tfoot>
                   )}
@@ -8299,7 +8028,7 @@ export default function App() {
 
   return (
     <div className={`relative min-h-screen w-full font-sans antialiased transition-colors duration-300 ${th.canvas}`}>
-      {/* Ambient Aurora Mesh Backdrop (Dark Mode only — Light Mode stays crisp & solid) */}
+      {/* Ambient Aurora Mesh Backdrop (Dark Mode only; Light Mode stays clean solid white/slate) */}
       {darkMode && (
         <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
           <div className="absolute -left-24 -top-24 h-[460px] w-[460px] rounded-full bg-sky-600/[0.13] blur-[110px]" />
@@ -8600,30 +8329,32 @@ export default function App() {
         >
           <div className="flex flex-col overflow-y-auto overflow-x-hidden">
             {/* Brand Header */}
-            <div className={`mb-5 flex items-center ${sidebarCollapsed ? 'flex-col gap-2.5' : 'justify-between px-1.5'}`}>
+            <div className={`mb-4 flex items-center ${sidebarCollapsed ? 'flex-col gap-2.5' : 'justify-between px-1.5'}`}>
               <button
                 type="button"
                 onClick={() => setActivePage('settings')}
                 className="flex min-w-0 items-center gap-2.5 text-left"
-                title="Klik untuk atur Brand Logo di Settings"
+                title="Klik untuk atur Brand Logo di Pengaturan"
               >
                 {db.brand?.logoUrl && !logoImgError ? (
                   <img
                     src={db.brand.logoUrl}
                     alt="Brand Logo"
                     onError={() => setLogoImgError(true)}
-                    className="h-9 w-9 shrink-0 rounded-xl border border-white/20 object-cover shadow-sm"
+                    className={`h-9 w-9 shrink-0 rounded-xl border object-cover shadow-sm ${
+                      darkMode ? 'border-white/20' : 'border-slate-200'
+                    }`}
                   />
                 ) : (
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-xs font-black text-white shadow-sm">
-                    {(db.brand?.name || 'RX').slice(0, 2).toUpperCase()}
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-xs font-black text-white shadow-sm">
+                    {(db.brand?.name || 'EK').slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 {!sidebarCollapsed && (
                   <div className="min-w-0">
                     <div className="truncate text-sm font-extrabold tracking-tight">{db.brand?.name || 'EnzioKids'}</div>
                     <div className={`truncate text-[10px] font-medium ${th.muted}`}>
-                      {db.brand?.subtitle || 'v6.3 Studio'}
+                      {db.brand?.subtitle || 'Web Cloud'}
                     </div>
                   </div>
                 )}
@@ -8639,59 +8370,77 @@ export default function App() {
               </button>
             </div>
 
-            {/* Main Navigation */}
-            {!sidebarCollapsed && (
-              <div className={`mb-1.5 px-2 text-[10px] font-bold tracking-wider ${th.muted}`}>MAIN MENU</div>
-            )}
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activePage === item.id;
-                const badgeCls =
-                  item.badgeTone === 'rose'
-                    ? 'bg-rose-500 text-white'
-                    : item.badgeTone === 'amber'
-                    ? 'bg-amber-500/20 text-amber-500'
-                    : darkMode
-                    ? 'bg-slate-800 text-slate-300'
-                    : 'bg-slate-200/80 text-slate-700';
-
+            {/* Grouped Workflow Navigation */}
+            <nav className="space-y-3">
+              {['RINGKASAN', '1. OPERASIONAL HARIAN', '2. MODAL & BIAYA', '3. SISTEM'].map((groupName) => {
+                const groupItems = navItems.filter((it) => (it.group || 'RINGKASAN') === groupName);
+                if (groupItems.length === 0) return null;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActivePage(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    title={sidebarCollapsed ? item.label : undefined}
-                    className={`group relative flex w-full items-center rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                      sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'
-                    } ${
-                      active
-                        ? darkMode
-                          ? 'border border-sky-500/30 bg-sky-500/15 text-sky-300 font-bold shadow-xs'
-                          : 'border border-white bg-white/85 text-slate-900 font-bold shadow-xs'
-                        : `${th.muted} hover:bg-white/10 hover:text-current`
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <Icon className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                    </span>
-                    {!sidebarCollapsed && item.badge !== undefined && (
-                      <span className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${badgeCls}`}>
-                        {item.badge}
-                      </span>
+                  <div key={groupName}>
+                    {!sidebarCollapsed && (
+                      <div className={`mb-1 px-2 text-[10px] font-extrabold tracking-wider ${darkMode ? 'text-slate-500' : 'text-slate-500'}`}>
+                        {groupName}
+                      </div>
                     )}
-                  </button>
+                    <div className="space-y-0.5">
+                      {groupItems.map((item) => {
+                        const Icon = item.icon;
+                        const active = activePage === item.id;
+                        const badgeCls =
+                          item.badgeTone === 'rose'
+                            ? 'bg-rose-600 text-white'
+                            : item.badgeTone === 'amber'
+                            ? darkMode
+                              ? 'bg-amber-500/20 text-amber-400'
+                              : 'bg-amber-100 text-amber-800 border border-amber-300'
+                            : darkMode
+                            ? 'bg-slate-800 text-slate-300'
+                            : 'bg-slate-200 text-slate-800';
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActivePage(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            title={sidebarCollapsed ? item.label : undefined}
+                            className={`group relative flex w-full items-center rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                              sidebarCollapsed ? 'justify-center' : 'justify-between gap-2.5'
+                            } ${
+                              active
+                                ? darkMode
+                                  ? 'border border-sky-500/30 bg-sky-500/15 text-sky-300 font-bold'
+                                  : 'border border-blue-200 bg-blue-50 text-blue-700 font-bold'
+                                : darkMode
+                                ? 'text-slate-400 hover:bg-white/10 hover:text-white'
+                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <Icon className="h-4 w-4 shrink-0" />
+                              {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                            </span>
+                            {!sidebarCollapsed && item.badge !== undefined && (
+                              <span className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${badgeCls}`}>
+                                {item.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </nav>
 
             {/* Sales Channels Switcher */}
             {!sidebarCollapsed && (
-              <div className={`mb-1.5 mt-5 px-2 text-[10px] font-bold tracking-wider ${th.muted}`}>SALES CHANNELS</div>
+              <div className={`mb-1.5 mt-5 px-2 text-[10px] font-extrabold tracking-wider ${darkMode ? 'text-slate-500' : 'text-slate-500'}`}>
+                PILIH TOKO / CHANNEL
+              </div>
             )}
             <div className="mt-1 space-y-1">
               {Object.values(db.channels).map((c) => {
@@ -8709,7 +8458,9 @@ export default function App() {
                         ? darkMode
                           ? 'bg-gradient-to-r from-sky-500/25 to-indigo-500/25 text-white ring-1 ring-sky-400/40 font-bold'
                           : 'bg-slate-900 text-white font-bold shadow-sm'
-                        : `${th.muted} hover:bg-white/10 hover:text-current`
+                        : darkMode
+                        ? 'text-slate-400 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
