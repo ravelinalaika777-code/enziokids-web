@@ -93,6 +93,7 @@ import {
   pullDbFromGitHub,
   pushDbToGitHub
 } from './lib/githubSync';
+import { extractMasterFromSheets } from './lib/excelMasterImport';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -2390,6 +2391,8 @@ export default function App() {
   const isFirstRenderRef = useRef(true);
   const csvInputRef = useRef(null);
   const restoreInputRef = useRef(null);
+  const masterExcelInputRef = useRef(null);
+  const [masterImporting, setMasterImporting] = useState(false);
 
   const th = useMemo(
     () =>
@@ -3032,6 +3035,22 @@ export default function App() {
 
   const handleAutoFillHpp = () => {
     const map = { ...(db.hppByChannel[activeChannel] || {}) };
+    // Build a lookup of prices from already-uploaded orders in this channel as fallback
+    const orderPriceBySku = new Map();
+    const orderPriceByProd = new Map();
+    const chFiles = (db.filesByChannel && db.filesByChannel[activeChannel]) || [];
+    chFiles.forEach((f) => {
+      (f.orders || []).forEach((o) => {
+        const up = Number(o.unitPrice) > 0 ? Math.round(Number(o.unitPrice)) : Math.round((Number(o.rev) || 0) / Math.max(1, Number(o.qty) || 1));
+        if (up > 0) {
+          const sk = `${normText(o.prod)}|||${normText(o.vari)}`;
+          if (!orderPriceBySku.has(sk)) orderPriceBySku.set(sk, up);
+          const pk = normText(o.prod);
+          if (!orderPriceByProd.has(pk)) orderPriceByProd.set(pk, up);
+        }
+      });
+    });
+
     let filledHpp = 0;
     let filledPrice = 0;
     Object.keys(map).forEach((k) => {
@@ -3046,8 +3065,15 @@ export default function App() {
       }
       if (!(Number(nextItem.storePrice) > 0)) {
         const siblingP = Object.values(map).find((x) => normText(x.prod) === normText(item.prod) && Number(x.storePrice) > 0);
+        const fromOrder =
+          orderPriceBySku.get(`${normText(item.prod)}|||${normText(item.vari)}`) ||
+          orderPriceByProd.get(normText(item.prod)) ||
+          0;
         if (siblingP) {
           nextItem.storePrice = siblingP.storePrice;
+          filledPrice++;
+        } else if (fromOrder > 0) {
+          nextItem.storePrice = fromOrder;
           filledPrice++;
         }
       }
@@ -3060,7 +3086,123 @@ export default function App() {
       }));
       showToast(`Auto-isi berhasil: ${filledPrice} Harga Jual & ${filledHpp} HPP di ${currentChannel.short}`);
     } else {
-      showToast('Tidak ada Harga Jual / HPP kosong yang cocok dengan produk sejenis', 'warn');
+      showToast('Tidak ada Harga Jual / HPP kosong yang cocok — coba klik Import Excel (Harga & HPP)', 'warn');
+    }
+  };
+
+  const handleImportMasterExcel = async (file) => {
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (!['xlsx', 'xls', 'csv'].includes(ext)) {
+      showToast('Gunakan file Excel (.xlsx / .xls) atau .csv', 'warn');
+      return;
+    }
+
+    try {
+      setMasterImporting(true);
+      let sheets = [];
+
+      if (ext === 'csv') {
+        const text = await file.text();
+        const lines = text.split(/\r?\n/).filter((l) => l.trim());
+        const rows = lines.map((line) => {
+          const out = [];
+          let cur = '';
+          let inQ = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+              if (inQ && line[i + 1] === '"') {
+                cur += '"';
+                i++;
+              } else {
+                inQ = !inQ;
+              }
+            } else if ((ch === ',' || ch === ';') && !inQ) {
+              out.push(cur);
+              cur = '';
+            } else {
+              cur += ch;
+            }
+          }
+          out.push(cur);
+          return out;
+        });
+        sheets = [{ name: file.name, rows }];
+      } else {
+        const XLSX = await ensureSheetJsLoaded();
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buffer), {
+          type: 'array',
+          cellStyles: false,
+          cellHTML: false,
+          cellNF: false
+        });
+        sheets = wb.SheetNames.map((name) => ({
+          name,
+          rows: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' })
+        }));
+      }
+
+      const availableIds = Object.keys(db.channels || {});
+      const result = extractMasterFromSheets(sheets, activeChannel, availableIds);
+
+      if (!result.totalSkus) {
+        showToast('Tidak ditemukan kolom Nama Produk / Pendapatan / Modal di file ini', 'warn');
+        return;
+      }
+
+      const updatedPriceCount = Object.values(result.byChannel).reduce(
+        (sum, items) => sum + items.filter((it) => it.storePrice > 0).length,
+        0
+      );
+      const updatedHppCount = Object.values(result.byChannel).reduce(
+        (sum, items) => sum + items.filter((it) => it.hpp > 0).length,
+        0
+      );
+
+      setDb((prev) => {
+        const nextHppByChannel = { ...(prev.hppByChannel || {}) };
+        Object.entries(result.byChannel).forEach(([chId, items]) => {
+          const chMap = { ...(nextHppByChannel[chId] || {}) };
+          items.forEach((it) => {
+            const key = findExistingSkuKey(chMap, it.prod, it.vari);
+            const existing = chMap[key];
+            if (!existing) {
+              chMap[key] = {
+                prod: it.prod,
+                vari: it.vari,
+                storePrice: it.storePrice || 0,
+                hpp: it.hpp || 0
+              };
+            } else {
+              chMap[key] = {
+                ...existing,
+                prod: existing.prod || it.prod,
+                vari: existing.vari || it.vari,
+                storePrice: it.storePrice > 0 ? it.storePrice : Number(existing.storePrice) || 0,
+                hpp: it.hpp > 0 ? it.hpp : Number(existing.hpp) || 0
+              };
+            }
+          });
+          nextHppByChannel[chId] = chMap;
+        });
+        return {
+          ...prev,
+          hppByChannel: nextHppByChannel
+        };
+      });
+
+      const scopeLabel = result.detectedMultiChannel
+        ? `${result.channelsCount} toko`
+        : currentChannel.short;
+      showToast(
+        `Import Excel berhasil (${scopeLabel}): ${rp(updatedPriceCount)} Harga Jual & ${rp(updatedHppCount)} HPP tersimpan ✓`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Gagal membaca file Excel master', 'warn');
+    } finally {
+      setMasterImporting(false);
     }
   };
 
@@ -3192,13 +3334,18 @@ export default function App() {
           );
           if (sellerVoucher > 0) autoVoucherSum += sellerVoucher;
         }
-        const key = `${prod}|||${vari}`;
+        const key = findExistingSkuKey(newHppEntries, prod, vari);
         if (!newHppEntries[key]) {
           newHppEntries[key] = {
             prod,
             vari,
             storePrice: lookupChannelStorePrice(db, activeChannel, prod, vari) || unitPrice || 0,
             hpp: lookupChannelHpp(db, activeChannel, prod, vari)
+          };
+        } else if (!(Number(newHppEntries[key].storePrice) > 0) && unitPrice > 0) {
+          newHppEntries[key] = {
+            ...newHppEntries[key],
+            storePrice: unitPrice
           };
         }
       }
@@ -6436,6 +6583,20 @@ export default function App() {
                 >
                   <Zap className="h-3.5 w-3.5 text-amber-500" /> Auto-Isi Sejenis
                 </button>
+                <button
+                  type="button"
+                  disabled={masterImporting}
+                  onClick={() => masterExcelInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    darkMode
+                      ? 'border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-500'
+                      : 'border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                  } disabled:opacity-60`}
+                  title="Import Harga Jual (kolom Pendapatan) & Modal HPP langsung dari file Excel/CSV — mendukung file rekap multi-sheet maupun file laporan harian"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  {masterImporting ? 'Membaca Excel...' : 'Import Excel (Harga & HPP)'}
+                </button>
                 <button onClick={handleBackupJson} className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${th.btnSoft}`}>
                   Backup JSON
                 </button>
@@ -6453,6 +6614,33 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {priceZeroCount > 0 && (
+              <div
+                className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  darkMode
+                    ? 'border-sky-500/30 bg-sky-950/30 text-sky-200'
+                    : 'border-blue-200 bg-blue-50 text-blue-900'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <FileSpreadsheet className="h-4 w-4 shrink-0 text-blue-600 dark:text-sky-400" />
+                  <span>
+                    Ada <strong>{priceZeroCount} SKU</strong> yang <strong>Harga Jual Fix</strong>-nya masih Rp 0. Klik{' '}
+                    <strong>Import Excel (Harga &amp; HPP)</strong> untuk langsung isi otomatis dari Excel rekap (kolom <em>Pendapatan</em> &amp; <em>Modal</em>) — sekali import tersimpan permanen.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={masterImporting}
+                  onClick={() => masterExcelInputRef.current?.click()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {masterImporting ? 'Memproses...' : 'Pilih File Excel Sekarang'}
+                </button>
+              </div>
+            )}
 
             <CategoryFilterBar
               items={allItems}
@@ -9906,6 +10094,17 @@ export default function App() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) handleRestoreJson(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={masterExcelInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportMasterExcel(f);
           e.target.value = '';
         }}
       />
