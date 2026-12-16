@@ -1,0 +1,149 @@
+// Smart keyword-based product categorization & short-name extractor
+
+export const CATEGORY_COLOR_MAP = {
+  amber: {
+    pill: 'bg-amber-500/15 text-amber-600 border-amber-500/30 dark:text-amber-300',
+    dot: 'bg-amber-500',
+    ring: 'ring-amber-500/40'
+  },
+  blue: {
+    pill: 'bg-blue-500/15 text-blue-600 border-blue-500/30 dark:text-blue-300',
+    dot: 'bg-blue-500',
+    ring: 'ring-blue-500/40'
+  },
+  pink: {
+    pill: 'bg-pink-500/15 text-pink-600 border-pink-500/30 dark:text-pink-300',
+    dot: 'bg-pink-500',
+    ring: 'ring-pink-500/40'
+  },
+  rose: {
+    pill: 'bg-rose-500/15 text-rose-600 border-rose-500/30 dark:text-rose-300',
+    dot: 'bg-rose-500',
+    ring: 'ring-rose-500/40'
+  },
+  indigo: {
+    pill: 'bg-indigo-500/15 text-indigo-600 border-indigo-500/30 dark:text-indigo-300',
+    dot: 'bg-indigo-500',
+    ring: 'ring-indigo-500/40'
+  },
+  emerald: {
+    pill: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30 dark:text-emerald-300',
+    dot: 'bg-emerald-500',
+    ring: 'ring-emerald-500/40'
+  },
+  cyan: {
+    pill: 'bg-cyan-500/15 text-cyan-600 border-cyan-500/30 dark:text-cyan-300',
+    dot: 'bg-cyan-500',
+    ring: 'ring-cyan-500/40'
+  },
+  purple: {
+    pill: 'bg-purple-500/15 text-purple-600 border-purple-500/30 dark:text-purple-300',
+    dot: 'bg-purple-500',
+    ring: 'ring-purple-500/40'
+  },
+  slate: {
+    pill: 'bg-slate-500/15 text-slate-600 border-slate-500/30 dark:text-slate-300',
+    dot: 'bg-slate-400',
+    ring: 'ring-slate-500/40'
+  }
+};
+
+export const DEFAULT_KEYWORD_CATEGORIES = [
+  {
+    id: 'cat_rompi_jas',
+    name: 'Rompi & Jas',
+    color: 'amber',
+    keywords: ['rompi', 'jas', 'tuxedo', 'vest', 'blazer']
+  },
+  {
+    id: 'cat_kemeja',
+    name: 'Kemeja',
+    color: 'blue',
+    keywords: ['kemeja', 'natal', 'noel', 'jerapah', 'hinoke', 'denim', 'flanel', 'koko', 'shirt']
+  },
+  {
+    id: 'cat_dress',
+    name: 'Dress & Gaun',
+    color: 'pink',
+    keywords: ['dress', 'gaun', 'polkadot', 'tutu', 'gamis', 'terusan']
+  },
+  {
+    id: 'cat_set_cewek',
+    name: 'Setelan Perempuan',
+    color: 'rose',
+    keywords: ['perempuan', 'cora', 'brownies', 'samoa', 'cewek', 'girl', 'korean']
+  },
+  {
+    id: 'cat_set_cowok',
+    name: 'Setelan Laki-laki',
+    color: 'indigo',
+    keywords: ['laki', 'songzi', 'cowok', 'boy', 'dino', 'cargo']
+  },
+  {
+    id: 'cat_atasan',
+    name: 'Kaos & Atasan',
+    color: 'emerald',
+    keywords: ['kaos', 'tshirt', 't-shirt', 'polo', 'sweater', 'jaket', 'hoodie', 'cardigan', 'piyama']
+  },
+  {
+    id: 'cat_bawahan',
+    name: 'Celana & Rok',
+    color: 'cyan',
+    keywords: ['celana', 'rok', 'chino', 'jeans', 'jogger', 'legging']
+  }
+];
+
+export const FALLBACK_CATEGORY = {
+  id: 'cat_other',
+  name: 'Lainnya',
+  color: 'slate',
+  keywords: []
+};
+
+export function categorizeProduct(productName, categories = DEFAULT_KEYWORD_CATEGORIES) {
+  const lower = String(productName || '').toLowerCase();
+  const list = Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_KEYWORD_CATEGORIES;
+  for (const cat of list) {
+    const kws = Array.isArray(cat.keywords) ? cat.keywords : [];
+    for (const kw of kws) {
+      const clean = String(kw || '').trim().toLowerCase();
+      if (clean && lower.includes(clean)) {
+        return { ...cat, matchedKeyword: clean };
+      }
+    }
+  }
+  return { ...FALLBACK_CATEGORY, matchedKeyword: null };
+}
+
+/**
+ * Extracts a short, scannable model/product name from verbose marketplace SEO titles.
+ * Example:
+ *  "Setelan Baju ROMPI JAS Anak Laki Laki 1-5 Tahun Baju Anak Berkualitas" -> "ROMPI JAS"
+ *  "Enzio Kids Setelan Kemeja Anak Oversized HINOKE 1-5 Tahun Baju Anak Berkualitas" -> "Oversized HINOKE"
+ */
+export function extractShortProductName(fullName) {
+  const raw = String(fullName || '').trim();
+  if (!raw) return '-';
+  if (raw.length <= 28) return raw;
+
+  let cleaned = raw
+    .replace(/\(\s*\d+\s*[-–]\s*\d+\s*(?:thn|tahun|bln|bulan)\s*\)/gi, ' ')
+    .replace(/\b\d+\s*[-–]\s*\d+\s*(?:thn|tahun|bln|bulan)\b/gi, ' ')
+    .replace(/\b(?:enzio\s*kids?|baju\s+anak\s+berkualitas|baju\s+berkualitas|berkualitas|korean\s+style|terbaru|murah|import|premium|cod|termurah)\b/gi, ' ')
+    .replace(/\b(?:setelan\s+baju|setelan\s+kemeja|setelan\s+anak|baju\s+anak|anak\s+laki\s*[- ]?\s*laki|anak\s+perempuan|anak\s+cewek|anak\s+cowok|laki\s*[- ]?\s*laki|perempuan|anak)\b/gi, ' ')
+    .replace(/[/|•]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || cleaned.length < 3) {
+    return raw.slice(0, 34).trim() + (raw.length > 34 ? '…' : '');
+  }
+  if (cleaned.length > 38) {
+    cleaned = cleaned.slice(0, 38).trim() + '…';
+  }
+  return cleaned;
+}
+
+export function getCategoryStyle(color) {
+  return CATEGORY_COLOR_MAP[color] || CATEGORY_COLOR_MAP.slate;
+}
