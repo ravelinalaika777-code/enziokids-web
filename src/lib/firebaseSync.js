@@ -8,7 +8,7 @@ const CLIENT_ID_KEY = 'enziokids_sync_client_id_v1';
 const CHUNK_SIZE = 1_500_000; // 1.5 MB per chunk (well below Firebase 10 MB string limit)
 
 export const DEFAULT_FIREBASE_SYNC_CONFIG = {
-  databaseUrl: '',
+  databaseUrl: 'https://enziokids-admin-default-rtdb.asia-southeast1.firebasedatabase.app',
   authToken: '',
   nodePath: 'enziokids_admin',
   autoSync: true
@@ -49,7 +49,15 @@ export function getFirebaseSyncConfig() {
   try {
     const raw = localStorage.getItem(FB_CFG_KEY);
     if (raw) {
-      return { ...DEFAULT_FIREBASE_SYNC_CONFIG, ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw);
+      if (parsed?.manuallyDisconnected) {
+        return { ...DEFAULT_FIREBASE_SYNC_CONFIG, databaseUrl: '', manuallyDisconnected: true };
+      }
+      return {
+        ...DEFAULT_FIREBASE_SYNC_CONFIG,
+        ...parsed,
+        databaseUrl: normalizeFirebaseUrl(parsed?.databaseUrl) || DEFAULT_FIREBASE_SYNC_CONFIG.databaseUrl
+      };
     }
   } catch (_) {}
   return { ...DEFAULT_FIREBASE_SYNC_CONFIG };
@@ -61,7 +69,8 @@ export function saveFirebaseSyncConfig(cfg) {
     ...cfg,
     databaseUrl: normalizeFirebaseUrl(cfg?.databaseUrl),
     nodePath: normalizeNodePath(cfg?.nodePath),
-    authToken: String(cfg?.authToken || '').trim()
+    authToken: String(cfg?.authToken || '').trim(),
+    manuallyDisconnected: false
   };
   try {
     localStorage.setItem(FB_CFG_KEY, JSON.stringify(merged));
@@ -70,10 +79,11 @@ export function saveFirebaseSyncConfig(cfg) {
 }
 
 export function clearFirebaseSyncConfig() {
+  const disconnected = { ...DEFAULT_FIREBASE_SYNC_CONFIG, databaseUrl: '', manuallyDisconnected: true };
   try {
-    localStorage.removeItem(FB_CFG_KEY);
+    localStorage.setItem(FB_CFG_KEY, JSON.stringify(disconnected));
   } catch (_) {}
-  return { ...DEFAULT_FIREBASE_SYNC_CONFIG };
+  return disconnected;
 }
 
 function buildEndpoint(cfg, subPath) {
