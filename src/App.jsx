@@ -96,6 +96,16 @@ import {
 import { extractMasterFromSheets } from './lib/excelMasterImport';
 import { hydrateMasterPricesFromOrders } from './lib/masterPriceSync';
 import {
+  getFirebaseSyncConfig,
+  saveFirebaseSyncConfig,
+  clearFirebaseSyncConfig,
+  consumeFirebaseShareFromHash,
+  checkFirebaseRemoteMeta,
+  pullDbFromFirebase,
+  pushDbToFirebase,
+  subscribeFirebaseMeta
+} from './lib/firebaseSync';
+import {
   ResponsiveContainer,
   AreaChart,
   Area,
@@ -2297,6 +2307,11 @@ export default function App() {
   const ghCommitShaRef = useRef(null);
   const ghPullDoneRef = useRef(false);
   const ghSkipNextPushRef = useRef(false);
+  const [fbSyncConfig, setFbSyncConfig] = useState(() => consumeFirebaseShareFromHash() || getFirebaseSyncConfig());
+  const [fbSyncState, setFbSyncState] = useState({ status: 'idle', message: '', lastSyncedAt: null });
+  const fbRevRef = useRef(null);
+  const fbPullDoneRef = useRef(false);
+  const fbSkipNextPushRef = useRef(false);
   const [authForm, setAuthForm] = useState(() => ({
     username: getStoredAuthConfig().username || 'admin',
     currentPassword: '',
@@ -2581,6 +2596,169 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [db, activeChannel, authSession, ghSyncConfig?.token, ghSyncConfig?.autoSync]);
 
+  // =========================================================
+  // FIREBASE REALTIME DATABASE LIVE AUTO-SYNC HANDLERS
+  // =========================================================
+  const handleSaveFbConfig = (newCfg) => {
+    const saved = saveFirebaseSyncConfig(newCfg);
+    setFbSyncConfig(saved);
+    fbPullDoneRef.current = true;
+    showToast('Pengaturan Firebase Google disimpan ✓');
+    return saved;
+  };
+
+  const handleClearFbConfig = () => {
+    const cleared = clearFirebaseSyncConfig();
+    setFbSyncConfig(cleared);
+    setFbSyncState({ status: 'idle', message: '', lastSyncedAt: null });
+    fbRevRef.current = null;
+    fbPullDoneRef.current = false;
+    showToast('Koneksi Firebase diputus');
+  };
+
+  const handlePullFromFirebase = async (cfgOverride = null, silent = false) => {
+    const cfg = cfgOverride || fbSyncConfig;
+    if (!cfg?.databaseUrl?.trim()) return;
+    if (!silent) {
+      setFbSyncState((s) => ({ ...s, status: 'syncing', message: 'Mengambil data terbaru dari Firebase...' }));
+    }
+    try {
+      const res = await pullDbFromFirebase(cfg);
+      if (!res.ok) {
+        setFbSyncState((s) => ({ ...s, status: 'error', message: res.error || 'Gagal ambil dari Firebase' }));
+        return;
+      }
+      if (res.empty || !res.data) {
+        setFbSyncState({
+          status: 'synced',
+          message: 'Terhubung ke Firebase (cloud masih kosong — siap simpan otomatis).',
+          lastSyncedAt: new Date().toISOString()
+        });
+        return;
+      }
+      if (res.rev) fbRevRef.current = res.rev;
+      fbSkipNextPushRef.current = true;
+      setDb((prev) => {
+        const merged = {
+          ...prev,
+          ...res.data,
+          keywordCategories: res.data.keywordCategories || prev.keywordCategories || DEFAULT_KEYWORD_CATEGORIES
+        };
+        return hydrateMasterPricesFromOrders(merged).db;
+      });
+      if (res.data.activeChannel) setActiveChannel(res.data.activeChannel);
+      if (res.data.authConfig?.username && res.data.authConfig?.passwordHash) {
+        saveAuthConfig(res.data.authConfig);
+      }
+      setFbSyncState({
+        status: 'synced',
+        message: 'Live Real-Time terhubung ke Firebase Google',
+        lastSyncedAt: new Date().toISOString()
+      });
+      showToast(silent ? 'Data diperbarui live dari perangkat lain (Firebase) ✓' : 'Data terbaru berhasil dimuat dari Firebase ✓');
+    } catch (err) {
+      setFbSyncState((s) => ({ ...s, status: 'error', message: err?.message || 'Gagal terhubung ke Firebase' }));
+    }
+  };
+
+  const handlePushToFirebase = async (cfgOverride = null, payloadOverride = null) => {
+    const cfg = cfgOverride || fbSyncConfig;
+    if (!cfg?.databaseUrl?.trim()) return;
+    const payload = payloadOverride || { ...db, activeChannel, updatedAt: new Date().toISOString() };
+    setFbSyncState((s) => ({ ...s, status: 'syncing', message: 'Menyimpan data ke Firebase Google...' }));
+    try {
+      const res = await pushDbToFirebase(cfg, payload);
+      if (!res.ok) {
+        setFbSyncState((s) => ({ ...s, status: 'error', message: res.error || 'Gagal simpan ke Firebase' }));
+        return;
+      }
+      if (res.rev) fbRevRef.current = res.rev;
+      setFbSyncState({
+        status: 'synced',
+        message: 'Live Real-Time tersimpan di Firebase Google',
+        lastSyncedAt: new Date().toISOString()
+      });
+    } catch (err) {
+      setFbSyncState((s) => ({ ...s, status: 'error', message: err?.message || 'Gagal menyimpan ke Firebase' }));
+    }
+  };
+
+  // Pre-login auth sync from Firebase when opening an Auto-Connect link on a new device
+  useEffect(() => {
+    if (authSession || !fbSyncConfig?.databaseUrl?.trim()) return;
+    pullDbFromFirebase(fbSyncConfig)
+      .then((res) => {
+        if (res?.ok && res.data?.authConfig?.username && res.data?.authConfig?.passwordHash) {
+          saveAuthConfig(res.data.authConfig);
+          setDb((prev) => ({ ...prev, authConfig: res.data.authConfig }));
+        }
+      })
+      .catch(() => {});
+  }, [authSession, fbSyncConfig?.databaseUrl]);
+
+  // Auto-pull latest DB from Firebase once after login
+  useEffect(() => {
+    if (!authSession || fbPullDoneRef.current) return;
+    if (!fbSyncConfig?.databaseUrl?.trim()) return;
+    fbPullDoneRef.current = true;
+    handlePullFromFirebase(fbSyncConfig);
+  }, [authSession, fbSyncConfig?.databaseUrl]);
+
+  // Real-time SSE live listener (<1s latency) + 30s fallback poll across devices
+  useEffect(() => {
+    if (!authSession || !fbSyncConfig?.databaseUrl?.trim() || fbSyncConfig.autoSync === false) return;
+    let active = true;
+
+    const handleRemoteMeta = (meta) => {
+      if (!active || !meta?.rev) return;
+      if (fbRevRef.current && meta.rev === fbRevRef.current) return;
+      fbRevRef.current = meta.rev;
+      handlePullFromFirebase(fbSyncConfig, true);
+    };
+
+    const unsubscribe = subscribeFirebaseMeta(fbSyncConfig, handleRemoteMeta);
+
+    const checkFallback = async () => {
+      if (!active || document.hidden) return;
+      const res = await checkFirebaseRemoteMeta(fbSyncConfig);
+      if (!active || !res?.ok || !res.meta?.rev) return;
+      if (fbRevRef.current && res.meta.rev !== fbRevRef.current) {
+        fbRevRef.current = res.meta.rev;
+        await handlePullFromFirebase(fbSyncConfig, true);
+      } else if (!fbRevRef.current) {
+        fbRevRef.current = res.meta.rev;
+      }
+    };
+
+    const intervalId = setInterval(checkFallback, 30000);
+    const onVisible = () => {
+      if (!document.hidden) checkFallback();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      unsubscribe();
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authSession, fbSyncConfig?.databaseUrl, fbSyncConfig?.nodePath, fbSyncConfig?.authToken, fbSyncConfig?.autoSync]);
+
+  // Debounced auto-push to Firebase on every DB change (2s)
+  useEffect(() => {
+    if (!authSession || !fbSyncConfig?.databaseUrl?.trim() || fbSyncConfig.autoSync === false) return;
+    if (isFirstRenderRef.current) return;
+    if (fbSkipNextPushRef.current) {
+      fbSkipNextPushRef.current = false;
+      return;
+    }
+    const payload = { ...db, activeChannel, updatedAt: new Date().toISOString() };
+    const timer = setTimeout(() => {
+      handlePushToFirebase(fbSyncConfig, payload);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [db, activeChannel, authSession, fbSyncConfig?.databaseUrl, fbSyncConfig?.nodePath, fbSyncConfig?.authToken, fbSyncConfig?.autoSync]);
+
   const handleUpdateKeywordCategories = (nextCategories) => {
     setDb((prev) => ({
       ...prev,
@@ -2622,6 +2800,7 @@ export default function App() {
     clearSession();
     setAuthSession(null);
     ghPullDoneRef.current = false;
+    fbPullDoneRef.current = false;
   };
 
   // Persist DB to localStorage + Auto-Save to Local Disk File Handle
@@ -8729,43 +8908,54 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0" style={{ WebkitAppRegion: 'no-drag' }}>
-            <button
-              type="button"
-              onClick={() => setGhSyncOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition ${
-                ghSyncState.status === 'synced'
-                  ? darkMode
-                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
-                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  : ghSyncState.status === 'syncing'
-                  ? darkMode
-                    ? 'border-blue-500/35 bg-blue-500/15 text-blue-400'
-                    : 'border-blue-300 bg-blue-50 text-blue-800'
-                  : ghSyncState.status === 'error'
-                  ? darkMode
-                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
-                    : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
-                  : darkMode
-                  ? 'border-slate-600/40 bg-slate-500/10 text-slate-300 hover:border-blue-500/40 hover:text-blue-400'
-                  : 'border-slate-300 bg-slate-100 text-slate-800 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700'
-              }`}
-              title="Atur & Sinkronkan Data Otomatis ke Repo Private GitHub"
-            >
-              {ghSyncState.status === 'syncing' ? (
-                <RefreshCw className="h-3 w-3 animate-spin" />
-              ) : (
-                <Cloud className="h-3 w-3" />
-              )}
-              <span>
-                {ghSyncState.status === 'syncing'
-                  ? 'Sync GitHub...'
-                  : ghSyncState.status === 'synced'
-                  ? 'GitHub Tersinkron ✓'
-                  : ghSyncState.status === 'error'
+            {(() => {
+              const usingFb = Boolean(fbSyncConfig?.databaseUrl?.trim());
+              const activeState = usingFb ? fbSyncState : ghSyncState;
+              const label =
+                activeState.status === 'syncing'
+                  ? usingFb
+                    ? 'Sync Firebase...'
+                    : 'Sync GitHub...'
+                  : activeState.status === 'synced'
+                  ? usingFb
+                    ? 'Firebase Live ✓'
+                    : 'GitHub Tersinkron ✓'
+                  : activeState.status === 'error'
                   ? 'Sync Gagal'
-                  : 'Hubungkan GitHub'}
-              </span>
-            </button>
+                  : 'Cloud Sync (Firebase)';
+
+              return (
+                <button
+                  type="button"
+                  onClick={() => setGhSyncOpen(true)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition ${
+                    activeState.status === 'synced'
+                      ? darkMode
+                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                        : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : activeState.status === 'syncing'
+                      ? darkMode
+                        ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                        : 'border-amber-300 bg-amber-50 text-amber-800'
+                      : activeState.status === 'error'
+                      ? darkMode
+                        ? 'border-rose-500/35 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+                        : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                      : darkMode
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:border-amber-400'
+                      : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  }`}
+                  title="Atur Cloud Auto-Sync via Firebase Google (Live) atau GitHub Private"
+                >
+                  {activeState.status === 'syncing' ? (
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Cloud className="h-3 w-3" />
+                  )}
+                  <span>{label}</span>
+                </button>
+              );
+            })()}
             <span
               className={`hidden items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold sm:inline-flex ${
                 darkMode
@@ -10165,6 +10355,12 @@ export default function App() {
           onSaveConfig={handleSaveGhConfig}
           onPullNow={handlePullFromGitHub}
           onPushNow={handlePushToGitHub}
+          fbConfig={fbSyncConfig}
+          fbSyncState={fbSyncState}
+          onSaveFbConfig={handleSaveFbConfig}
+          onClearFbConfig={handleClearFbConfig}
+          onPullFbNow={handlePullFromFirebase}
+          onPushFbNow={handlePushToFirebase}
           onClose={() => setGhSyncOpen(false)}
           darkMode={darkMode}
         />
